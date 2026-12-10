@@ -91,6 +91,56 @@ RESEND_API_KEY=re_...                       # send the emails for real
 MAIL_FROM="Atlas & Oak <you@yourdomain.com>"
 ```
 
+---
+
+## The animated campaign hero
+
+The hero is a living fashion campaign rather than a static banner. The left
+column (eyebrow, headline, copy, CTAs and rating) is unchanged — all of the
+motion lives in the right-hand stage.
+
+| Component | What it does |
+| --- | --- |
+| `HeroSection` | Composes the stage and owns the scroll timeline |
+| `HeroParallax` | Tracks the pointer and exposes a spring-smoothed position; layers subscribe at their own depth |
+| `DynamicFashionModel` | Cross-dissolves the male and female shots every 5.6s |
+| `DynamicAccessories` | Cycles 7 watches, rings and bracelets every 3.4s |
+| `DynamicSneakers` | Cycles 5 colourways every 3.8s |
+| `FlowingFabric` | Drifting silk layers, each on its own clock |
+| `TiltCard` | 3D tilt toward the cursor, easing back to rest |
+
+Every asset path and timing constant lives in `lib/hero-config.ts`.
+
+**Motion design.** The silk palette is keyed to the active model — cool blues
+and white under the monochrome menswear, rose and violet under the womenswear
+— so the set reads as lit for each look rather than decorated. Layers move at
+five different depths on the pointer and four different rates on scroll, which
+is what produces the parallax. Nothing follows the cursor directly; everything
+is spring-interpolated.
+
+**Performance.** Only `transform` and `opacity` are animated, so the whole
+hero stays on the GPU. Cycles pause when the tab is hidden, the next slide in
+each cycle is pre-warmed so a cross-fade never shows a blank frame, and fixed
+aspect boxes keep cumulative layout shift at **0**. `prefers-reduced-motion`
+holds the first shot and disables every cycle, drift and parallax. Mobile drops
+to a single fabric layer and switches parallax off.
+
+### Hero assets
+
+Built from `atlas_oak_individual_assets` by `scripts/build-hero-assets.py`:
+
+- Every crop had its neighbouring artwork removed (several shipped with a
+  sliver of an adjacent product or ribbon at the edge).
+- Products were normalised onto a shared canvas at a per-category scale, so a
+  ring reads smaller than the chronograph and nothing jumps between slides.
+- The two model shots were re-framed so the figure occupies an identical box,
+  which is what lets them cross-dissolve cleanly.
+
+Two assets were not in the folder as individual files:
+
+- **White sneaker** — extracted from `07_reference_sheets/a_clean_high_end_modern_ecommerce_hero_banner_co.png`, where it appears cleanly as its own object.
+- **Blue fabric ribbon** — the folder ships black, white, pink and purple only. The blue swirl in the reference sheet is occluded by the models and comes out fragmented, so the blue ribbon is the **purple ribbon hue-rotated**. It is a derivative of a supplied asset, not an unrelated substitute.
+
 ## A quick tour
 
 1. Open the shop, add a hoodie and a watch to your bag

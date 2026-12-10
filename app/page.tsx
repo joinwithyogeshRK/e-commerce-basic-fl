@@ -8,6 +8,7 @@ import { useCatalog } from '@/lib/store';
 import { categories } from '@/lib/seed';
 import ProductCard from '@/components/shop/ProductCard';
 import Rating from '@/components/ui/Rating';
+import HeroSection from '@/components/hero/HeroSection';
 
 const perks = [
   { icon: Truck, title: 'Free shipping', body: 'On every order, every destination' },
@@ -32,61 +33,7 @@ export default function HomePage() {
 
   return (
     <>
-      {/* hero */}
-      <section className="relative overflow-hidden border-b border-line bg-surface">
-        <div className="shell grid items-center gap-8 py-14 lg:grid-cols-2 lg:gap-6 lg:py-20">
-          <motion.div
-            initial={{ opacity: 0, y: 22 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-          >
-            <p className="eyebrow">Autumn / Winter 2026</p>
-            <h1 className="mt-4 font-display text-[clamp(2.6rem,6vw,4.4rem)] font-semibold leading-[1.02] tracking-tight">
-              Clothes you keep,
-              <br />
-              not clothes you replace.
-            </h1>
-            <p className="mt-5 max-w-[460px] text-[15px] leading-relaxed text-ink-muted">
-              Heavyweight hoodies, waxed outerwear, silk dresses, leather sneakers and watches
-              built to be handed down. Made in limited runs across four ateliers.
-            </p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link href="/shop" className="btn-primary">
-                Shop the collection <ArrowRight size={15} />
-              </Link>
-              <Link href="/shop?sale=1" className="btn-secondary">
-                See what is on sale
-              </Link>
-            </div>
-            <div className="mt-9 flex items-center gap-5">
-              <Rating value={4.8} />
-              <span className="text-[13px] text-ink-muted">2,418 verified reviews</span>
-            </div>
-          </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0, scale: 1.04 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-            className="relative"
-          >
-            <div className="absolute -left-10 top-6 h-[62%] w-[62%] rounded-full bg-[#eae3d6] blur-3xl" />
-            <div className="relative grid grid-cols-2 gap-3">
-              <div className="relative aspect-[3/4] overflow-hidden rounded-3xl bg-paper">
-                <Image src="/products/model-man.png" alt="Model in the Nocturne field jacket" fill priority sizes="(max-width:1024px) 45vw, 25vw" className="object-contain object-bottom p-3" />
-              </div>
-              <div className="mt-8 grid gap-3">
-                <div className="relative aspect-square overflow-hidden rounded-3xl bg-paper">
-                  <Image src="/products/sneaker-chalk.png" alt="Court low sneaker" fill sizes="25vw" className="object-contain p-5" />
-                </div>
-                <div className="relative aspect-square overflow-hidden rounded-3xl bg-paper">
-                  <Image src="/products/watch-steel.png" alt="Meridian chronograph" fill sizes="25vw" className="object-contain p-7" />
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        </div>
-      </section>
+      <HeroSection />
 
       {/* perks */}
       <section className="border-b border-line bg-paper">
