@@ -50,6 +50,7 @@ export class MockSmsProvider implements SmsProvider {
         `  └─\n`
     );
 
-    return { status: 'sent', provider: this.name, messageId };
+    // `accepted`, not `sent`: the mock delivered nothing to a handset.
+    return { status: 'accepted', provider: this.name, messageId };
   }
 }

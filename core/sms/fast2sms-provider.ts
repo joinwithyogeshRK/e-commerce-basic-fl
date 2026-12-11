@@ -104,13 +104,18 @@ export class Fast2SmsProvider implements SmsProvider {
       return this.fail('missing_template_variables', false);
     }
 
-    const body = {
-      route: 'dlt' as const,
-      sender_id: env.FAST2SMS_SENDER_ID,
-      message: env.FAST2SMS_MESSAGE_ID,
+    const body: Record<string, string> = {
+      route: 'dlt',
+      sender_id: env.FAST2SMS_SENDER_ID!,
+      message: env.FAST2SMS_MESSAGE_ID!,
       variables_values: variables.join('|'),
       numbers: national,
     };
+
+    // udf1/udf2 are documented passthrough fields returned in the delivery
+    // webhook. They carry our challenge id and its HMAC — never the OTP.
+    if (message.correlationId) body.udf1 = message.correlationId;
+    if (message.correlationSignature) body.udf2 = message.correlationSignature;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -158,10 +163,9 @@ export class Fast2SmsProvider implements SmsProvider {
         reference: message.reference,
       });
 
-      // Fast2SMS acknowledges acceptance for delivery, not handset receipt.
-      // `queued` is the honest status; final delivery arrives via its DLR
-      // webhook, which is not wired up yet.
-      return { status: 'queued', provider: this.name, messageId: requestId };
+      // Acceptance for delivery, not handset receipt. Confirmation arrives
+      // later through the delivery-report webhook or the DLR polling API.
+      return { status: 'accepted', provider: this.name, messageId: requestId };
     } catch (e) {
       const aborted = e instanceof Error && e.name === 'AbortError';
       log().error('sms.fast2sms_transport_error', {
@@ -180,6 +184,67 @@ export class Fast2SmsProvider implements SmsProvider {
   private fail(error: string, retryable: boolean): SmsResult {
     return { status: 'failed', provider: this.name, error, retryable };
   }
+}
+
+/**
+ * Delivery-report polling.
+ *
+ *   GET https://www.fast2sms.com/dev/dlr/{REQUEST_ID}
+ *   Authorization: <API_KEY>        (verified 11 Dec 2026)
+ *
+ * This is the authenticated path: unlike the webhook, the request is ours and
+ * carries our API key, so the answer is trustworthy. It exists as the
+ * reconciliation backstop for messages whose webhook never arrived, and as
+ * the way to confirm a suspicious event.
+ *
+ * The documented response schema is published only as a screenshot, so the
+ * parser below reads defensively and reports `unknown` rather than guessing
+ * at field names. CONFIRM AGAINST A REAL RESPONSE before relying on it.
+ */
+export async function fetchDeliveryReport(
+  providerMessageId: string
+): Promise<{ ok: boolean; status?: string; raw?: unknown; error?: string }> {
+  if (!env.FAST2SMS_API_KEY) return { ok: false, error: 'provider_not_configured' };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const response = await fetch(
+      `${baseUrl()}/dev/dlr/${encodeURIComponent(providerMessageId)}`,
+      {
+        method: 'GET',
+        headers: { Authorization: env.FAST2SMS_API_KEY, Accept: 'application/json' },
+        signal: controller.signal,
+        cache: 'no-store',
+      }
+    );
+
+    const raw = await safeJson(response);
+    if (!response.ok || !raw) {
+      return { ok: false, error: `http_${response.status}` };
+    }
+    return { ok: true, status: extractStatus(raw), raw };
+  } catch (e) {
+    const aborted = e instanceof Error && e.name === 'AbortError';
+    return { ok: false, error: aborted ? 'timeout' : 'network_error' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Defensive: the published schema is an image, so several shapes are probed. */
+function extractStatus(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.status === 'string') return o.status;
+  const data = Array.isArray(o.data) ? o.data[0] : o.data;
+  if (data && typeof data === 'object') {
+    const d = data as Record<string, unknown>;
+    for (const key of ['status', 'delivery_status', 'dlr_status']) {
+      if (typeof d[key] === 'string') return d[key] as string;
+    }
+  }
+  return undefined;
 }
 
 function baseUrl(): string {

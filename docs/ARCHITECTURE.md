@@ -484,8 +484,8 @@ Sources: `reference/dlt-sms-single`, `reference/authorization`,
 
 **Response validation.** A 2xx status alone is not treated as success —
 Fast2SMS signals failure with `return: false` in the body, so the body is the
-authority. Acceptance is reported as `queued`, never `sent`: the API
-acknowledges acceptance for delivery, not handset receipt.
+authority. Acceptance is reported as `accepted`, never `sent` or `delivered`:
+the API acknowledges acceptance for delivery, not handset receipt. See §13.
 
 **Error handling.** 30 documented status codes are classified permanent vs
 retryable; permanent failures are never retried because a retry burns quota
@@ -567,3 +567,188 @@ transaction is a documented prerequisite.
 against a stubbed `fetch`.** Until an end-to-end send succeeds against the live
 API with a real DLT template, Fast2SMS must be treated as integrated but
 unverified.
+
+---
+
+## 13. Delivery status and delivery reports
+
+### Status model
+
+`SmsResult` has exactly two members — `accepted` and `failed`. There is no
+`sent` and no `delivered`, because **no SMS gateway can confirm handset
+receipt synchronously**. The HTTP response says only that the request was
+accepted. Conflating the two is how a system ends up telling a customer "we
+sent you a code" when the carrier dropped it.
+
+`otp_challenges.delivery_status` is a Postgres enum, not the free-text varchar
+it used to be:
+
+| State | Meaning | Set by |
+| --- | --- | --- |
+| `pending` | challenge created, not yet handed to a provider | insert default |
+| `provider_accepted` | provider returned a request id. **Not delivered.** | `requestOtp` |
+| `delivered` | a delivery report confirmed handset receipt | DLR only |
+| `failed` | provider rejected it, or a report said it failed | either |
+| `unknown` | accepted, but no report arrived within the window | sweeper job |
+
+`unknown` is a deliberate terminal state. Leaving rows stuck in
+`provider_accepted` forever would make the delivery dashboard silently
+overstate how many messages actually landed; "we never found out" is a real
+outcome and support needs to see it.
+
+The migration that introduced the enum remaps the legacy `sent`/`queued`
+values first — casting without that step fails with
+`invalid_text_representation` on any pre-existing row.
+
+### Delivery reports — two independent paths
+
+| | Webhook | Polling |
+| --- | --- | --- |
+| Direction | Fast2SMS → us | us → Fast2SMS |
+| Endpoint | `POST /api/v1/webhooks/sms/fast2sms/{token}` | `GET /dev/dlr/{request_id}` |
+| Authenticated | **No** (see below) | Yes — our API key |
+| Latency | real time | on demand |
+| Use | primary | reconciliation and dispute |
+
+Both verified against `docs.fast2sms.com/reference/{sms-webhook,delivery-fetch-api,fetch-delivery-reports}`
+on 11 Dec 2026. The webhook payload is the documented **Standard** format
+(24 fields); the only documented status values are `delivered` and `failed`,
+and anything else maps to `unknown` rather than being guessed at.
+
+### Webhook authenticity — a real limitation
+
+**Fast2SMS supports no webhook signature, HMAC, bearer token, shared secret or
+configurable header.** The dashboard exposes only URL, method and encoding.
+There is therefore no way to cryptographically prove a request came from them.
+
+Three compensating controls, in increasing order of importance:
+
+1. **Secret URL path segment** (`SMS_WEBHOOK_TOKEN`, ≥24 chars), compared in
+   constant time. This is the only authentication channel the provider offers.
+   It is a capability URL — it leaks if the URL leaks — so it is rotatable and
+   never logged. A wrong token returns **404, not 401**, so a prober does not
+   learn the path exists.
+2. **Per-message HMAC.** `udf1`/`udf2` are values *we* set when sending and the
+   provider echoes back. We send the challenge id and an HMAC of it keyed with
+   `AUTH_SECRET`. A forger cannot produce a valid HMAC. This proves the
+   *message* was ours — not that *this request* came from Fast2SMS — so events
+   are recorded with an `authenticated` flag rather than being trusted.
+3. **Blast-radius containment.** The ingest path writes to `delivery_*` columns
+   and nothing else. It **cannot** authenticate anyone, consume/extend/unlock/
+   revive a challenge, create a session, or touch `consumed_at`, `attempts`,
+   `locked_at`, `expires_at` or `code_hash`.
+
+Control 3 is the actual mitigation: 1 and 2 raise the cost of forgery, only 3
+bounds the damage. The worst a successful forgery achieves is a wrong delivery
+status on an operations dashboard. This is verified by test — forged events of
+every shape are thrown at a live challenge and the OTP still verifies normally.
+
+### Duplicates and ordering
+
+Fast2SMS retries: `post_attempt` is in the payload. No ordering guarantee is
+documented. Both are handled:
+
+- **Duplicates** — `sms_delivery_reports.event_fingerprint` is UNIQUE and the
+  insert is `ON CONFLICT DO NOTHING`. The fingerprint deliberately **excludes**
+  `post_attempt`, which increments across retries of the same logical event;
+  including it would make every retry look new and defeat the constraint.
+- **Ordering** — a report is applied only when its provider-reported timestamp
+  is strictly newer than the last applied one. A late-arriving older event is
+  recorded with `ignored_reason = 'stale_event'` and changes nothing.
+- **Unknown request ids** — recorded with a null `challenge_id` for forensics,
+  never applied. The endpoint still returns **200**, because retrying a report
+  we deliberately rejected only generates load.
+
+No OTP is ever written to a report. The DLR payload carries no message text,
+our correlation fields carry an id and an HMAC, and the stored copy is
+restricted to an allow-list of documented fields so a forged payload cannot
+smuggle unbounded data into storage.
+
+---
+
+## 14. International phone numbers
+
+Our identity model is E.164 and supports international numbers. **The
+Fast2SMS DLT route does not**: `numbers` is documented as a 10-digit Indian
+mobile.
+
+Numbers are **never silently converted or truncated**. A non-`+91` destination
+is refused in the adapter before any HTTP call, the challenge is recorded as
+`failed` with `unsupported_destination_country`, and the number is stored
+intact in E.164. Verified by test for `+44` and `+1`.
+
+The practical consequence today: **a non-Indian customer cannot sign in.**
+They can request a code and nothing will arrive. Two strategies, neither
+implemented pending your decision:
+
+### Strategy A — launch India-only
+
+Gate at the edge: restrict the country selector to India, and reject
+non-Indian numbers at `requestOtp` with a clear message rather than issuing a
+challenge that can never be delivered.
+
+- **Cost:** ~half a day. No new vendor, no new spend.
+- **Pros:** honest UX, no dead-end sign-ins, no second contract or DLT burden.
+- **Cons:** closes international markets until reversed.
+- **Reversible:** entirely — strategy B layers on top without rework.
+
+### Strategy B — second provider for international destinations
+
+The abstraction already supports this. Add a `RoutingSmsProvider` that picks a
+downstream adapter by country code: `+91 → Fast2SMS`, everything else → an
+international provider (Twilio, AWS SNS, Vonage). `SmsProvider` and the
+authentication service are unchanged.
+
+- **Cost:** ~2 days of engineering, plus a second vendor contract and spend.
+  International SMS is materially more expensive per message than Indian DLT.
+- **Pros:** opens all markets; failover if one provider degrades.
+- **Cons:** two vendors to operate, two sets of credentials, two delivery-report
+  formats, and a second deliverability profile to monitor.
+
+**No second paid provider has been implemented — that needs your approval.**
+
+My recommendation: **A now, B when international demand is real.** Launching
+India-only is honest and cheap; adding routing later costs the same two days
+whether done now or in six months, and avoids paying for a provider before
+there is traffic to justify it.
+
+---
+
+## 15. Fast2SMS production readiness checklist
+
+Legend — **[D]** confirmed in the official documentation ·
+**[A]** account-specific, must be verified in your dashboard · **[T]** testable
+only with live credentials.
+
+| # | Requirement | Status | Evidence |
+| --- | --- | --- | --- |
+| 1 | Fast2SMS account created and active | **[A]** | error **415** "Account Disabled or Blocked" |
+| 2 | Website / business verification complete | **[D]** required | error **996** "complete website verification" |
+| 3 | Minimum one paid transaction ≥ ₹100 | **[D]** required | error **999** "You need to complete one transaction of 100 INR or more before using API route" |
+| 4 | DLT entity registration (TRAI mandate) | **[D]** required | DLT route requires an entity-registered sender and template |
+| 5 | Sender ID registered and approved, 3–6 letters | **[D]** required | `sender_id` documented as "DLT-approved Sender ID"; errors **406**, **500** |
+| 6 | OTP template registered, **exactly one** `{#var#}` | **[D]** required | `message` is a Message ID from DLT MANAGER; errors **424**, **425**, **434** |
+| 7 | DLT route enabled on the account | **[A]** | error **998** "Route is blocked in your account, use DLT SMS route" |
+| 8 | API key generated; permissions allow the SMS API | **[A]** | errors **412**, **430**, **431**, **433** |
+| 9 | API key IP allowlist includes production egress IPs | **[A]** | error **432** "Request IP is not allowed for this API key"; **414** IP blacklisted |
+| 10 | Wallet funded for expected volume | **[A]** | error **416** "insufficient wallet balance" |
+| 11 | Webhook created: URL + POST + JSON + Standard payload | **[D]** supported | `reference/sms-webhook` |
+| 12 | `SMS_WEBHOOK_TOKEN` generated and embedded in the webhook URL | implemented | startup refuses `fast2sms` without it |
+| 13 | Production env: `SMS_PROVIDER=fast2sms`, `SMS_MOCK_MODE=false`, all three credentials | implemented | startup validation, verified by test |
+| 14 | Real-device OTP delivery test | **[T] NOT DONE** | requires 1–10 above |
+| 15 | DLR webhook observed end to end against a real send | **[T] NOT DONE** | requires 11 and 14 |
+| 16 | DLR polling response schema confirmed | **[T] NOT DONE** | schema published only as a screenshot; parser reads defensively |
+
+Items 1–10 are **account and regulatory prerequisites that no code can
+satisfy.** Items 11–13 are done. Items 14–16 are blocked on 1–10.
+
+**Trial credits do not unlock the API route.** Error 999 documents a paid
+transaction of ≥ ₹100 as a prerequisite, so free trial credit cannot be used to
+validate this integration.
+
+### Rotating the webhook token
+
+Generate `openssl rand -hex 24`, set `SMS_WEBHOOK_TOKEN`, update the webhook
+URL in the Fast2SMS dashboard, deploy. Reports posted to the old URL are
+rejected with 404 and lost — delivery status for messages in flight becomes
+`unknown`, which is why rotation should be done in a quiet window.

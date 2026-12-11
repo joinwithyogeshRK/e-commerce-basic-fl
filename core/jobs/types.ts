@@ -15,6 +15,7 @@ export const JOB_TYPES = {
   PURGE_RATE_LIMITS: 'platform.purge_rate_limits',
   PURGE_EXPIRED_SESSIONS: 'identity.purge_expired_sessions',
   PURGE_OTP_CHALLENGES: 'identity.purge_otp_challenges',
+  EXPIRE_UNREPORTED_SMS: 'identity.expire_unreported_sms',
   RECONCILE_INVENTORY: 'inventory.reconcile_balances',
   RECALCULATE_PRODUCT_RATING: 'catalog.recalculate_rating',
 } as const;
@@ -29,6 +30,9 @@ export const jobPayloads = {
   [JOB_TYPES.PURGE_OTP_CHALLENGES]: z
     .object({ retentionHours: z.number().int().min(1).max(168).default(24) })
     .default({ retentionHours: 24 }),
+  [JOB_TYPES.EXPIRE_UNREPORTED_SMS]: z
+    .object({ windowMinutes: z.number().int().min(1).max(1440).default(30) })
+    .default({ windowMinutes: 30 }),
   [JOB_TYPES.RECONCILE_INVENTORY]: z.object({ variantId: z.string().uuid().optional() }),
   [JOB_TYPES.RECALCULATE_PRODUCT_RATING]: z.object({ productId: z.string().uuid() }),
 } as const;

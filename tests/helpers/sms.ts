@@ -23,7 +23,7 @@ export class RecordingSmsProvider implements SmsProvider {
     if (this.mode === 'fail') {
       return { status: 'failed', provider: this.name, error: 'carrier_rejected', retryable: true };
     }
-    return { status: 'sent', provider: this.name, messageId: `rec_${this.sent.length}` };
+    return { status: 'accepted', provider: this.name, messageId: `rec_${this.sent.length}` };
   }
 
   /** Extracts the code from the most recent message body. */

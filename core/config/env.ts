@@ -65,6 +65,18 @@ const serverSchema = z.object({
   FAST2SMS_MESSAGE_ID: z.string().min(1).optional(),
   /** Override for tests pointing at a local stub. */
   FAST2SMS_BASE_URL: z.string().url().optional(),
+
+  /**
+   * High-entropy path segment for the delivery-report webhook.
+   *
+   * Fast2SMS supports no webhook signature, header or shared secret, so the
+   * URL itself is the only authentication channel the provider offers. A
+   * secret path segment is a capability URL: weaker than a signature, and
+   * treated as such — see core/sms/delivery-report.ts.
+   */
+  SMS_WEBHOOK_TOKEN: z.string().min(24).optional(),
+  /** Minutes to wait for a delivery report before recording `unknown`. */
+  SMS_DLR_WINDOW_MINUTES: z.coerce.number().int().min(1).max(1440).default(30),
   OTP_TTL_SECONDS: z.coerce.number().int().min(60).max(900).default(300),
   OTP_MAX_ATTEMPTS: z.coerce.number().int().min(3).max(10).default(5),
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(15).max(300).default(60),
@@ -119,6 +131,15 @@ function load(): ServerEnv {
         throw new Error(
           `SMS_PROVIDER="fast2sms" requires: ${missing.join(', ')}. ` +
             'See .env.example and docs/ARCHITECTURE.md §12.'
+        );
+      }
+
+      // Without a token the webhook route refuses every request, which would
+      // silently disable delivery tracking. Fail at startup instead.
+      if (!e.SMS_WEBHOOK_TOKEN) {
+        throw new Error(
+          'SMS_WEBHOOK_TOKEN is required when SMS_PROVIDER="fast2sms". ' +
+            'Generate with: openssl rand -hex 24'
         );
       }
     }

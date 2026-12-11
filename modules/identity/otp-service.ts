@@ -18,6 +18,7 @@ import { generateOtp, hashOtp, maskPhone, otpMatches } from '@/core/security/otp
 import { createSession, revokeAllUserSessions } from '@/core/security/session';
 import { ROLES } from '@/core/security/rbac';
 import { sendSms } from '@/core/sms';
+import { correlationSignature } from '@/core/sms/delivery-report';
 
 /**
  * Phone + OTP authentication.
@@ -144,14 +145,24 @@ export async function requestOtp(input: RequestOtpInput): Promise<RequestOtpResu
     // Sending a different count returns Fast2SMS error 434.
     variables: [code],
     reference: challenge.id,
+    // Echoed back by the provider in the delivery report. udf1 identifies the
+    // challenge; udf2 is an HMAC of it, which a forged report cannot produce.
+    correlationId: challenge.id,
+    correlationSignature: correlationSignature(challenge.id),
   });
 
+  // `accepted` means the gateway took the request — not that a handset
+  // received anything. Only a delivery report may set `delivered`.
   await db
     .update(otpChallenges)
     .set({
-      deliveryStatus: delivery.status,
+      deliveryStatus: delivery.status === 'accepted' ? 'provider_accepted' : 'failed',
       deliveryProvider: delivery.provider,
-      providerMessageId: 'messageId' in delivery ? delivery.messageId : null,
+      providerMessageId: delivery.status === 'accepted' ? delivery.messageId : null,
+      providerAcceptedAt: delivery.status === 'accepted' ? new Date() : null,
+      deliveryFailedAt: delivery.status === 'failed' ? new Date() : null,
+      deliveryFailureReason: delivery.status === 'failed' ? delivery.error.slice(0, 200) : null,
+      deliveryUpdatedAt: new Date(),
     })
     .where(eq(otpChallenges.id, challenge.id));
 

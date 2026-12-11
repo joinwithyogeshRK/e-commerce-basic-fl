@@ -20,4 +20,5 @@ Object.assign(process.env, {
   FAST2SMS_API_KEY: 'test_key_abcdefghijklmnop',
   FAST2SMS_SENDER_ID: 'FSTSMS',
   FAST2SMS_MESSAGE_ID: '111111',
+  SMS_WEBHOOK_TOKEN: 'test_webhook_token_0123456789abcdef',
 });

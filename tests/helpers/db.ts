@@ -46,6 +46,7 @@ const TABLES = [
   'background_jobs',
   'audit_logs',
   'sessions',
+  'sms_delivery_reports',
   'auth_events',
   'otp_challenges',
   'phone_identities',

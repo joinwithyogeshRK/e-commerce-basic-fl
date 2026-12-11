@@ -100,11 +100,12 @@ describe('Fast2SMS provider', () => {
     expect(url).not.toContain('test_key');
   });
 
-  it('reports acceptance as queued, not sent', async () => {
+  it('reports acceptance as accepted — never sent or delivered', async () => {
     // Fast2SMS acknowledges acceptance for delivery, not handset receipt.
+    // Only a delivery report may ever move a message to `delivered`.
     stubFetch({ return: true, request_id: 'lwdtp7cjyqxvfe9', message: ['Message sent successfully'] });
     const result = await new Fast2SmsProvider().send(message);
-    expect(result).toEqual({ status: 'queued', provider: 'fast2sms', messageId: 'lwdtp7cjyqxvfe9' });
+    expect(result).toEqual({ status: 'accepted', provider: 'fast2sms', messageId: 'lwdtp7cjyqxvfe9' });
   });
 
   /* ---------------- response validation ---------------- */
@@ -200,7 +201,8 @@ describe('Mock provider', () => {
     const spy = vi.fn();
     vi.stubGlobal('fetch', spy);
     const result = await new MockSmsProvider().send(message);
-    expect(result).toMatchObject({ status: 'sent', provider: 'mock' });
+    // `accepted`, not `sent`: the mock delivered nothing to a handset.
+    expect(result).toMatchObject({ status: 'accepted', provider: 'mock' });
     expect(spy).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });

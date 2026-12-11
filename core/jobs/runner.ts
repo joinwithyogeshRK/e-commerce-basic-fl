@@ -8,6 +8,7 @@ import { jobPayloads, JOB_TYPES, type JobHandler, type JobType } from './types';
 import { expireStaleReservations } from '@/modules/inventory/reservation-service';
 import { purgeExpiredIdempotencyRecords } from '../http/idempotency';
 import { purgeExpiredOtpChallenges } from '@/modules/identity/otp-service';
+import { expireUnreportedDeliveries } from '@/modules/identity/sms-delivery-service';
 import { reconcileInventoryBalances } from '@/modules/inventory/reconciliation';
 
 /** Handler registry. A job type with no handler fails loudly rather than silently. */
@@ -39,6 +40,12 @@ const handlers: { [K in JobType]?: JobHandler<K> } = {
     // loses nothing forensically.
     const purged = await purgeExpiredOtpChallenges(payload.retentionHours * 3_600_000);
     return { summary: { purged } };
+  },
+  [JOB_TYPES.EXPIRE_UNREPORTED_SMS]: async (payload) => {
+    // Retires rows stuck in `provider_accepted` so the delivery dashboard
+    // stops overstating how many messages actually landed.
+    const retired = await expireUnreportedDeliveries(payload.windowMinutes * 60_000);
+    return { summary: { retired } };
   },
   [JOB_TYPES.RECONCILE_INVENTORY]: async (payload) => {
     const drift = await reconcileInventoryBalances(payload.variantId);

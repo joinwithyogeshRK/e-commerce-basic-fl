@@ -29,11 +29,32 @@ export type SmsMessage = {
   variables?: string[];
   /** Correlates a provider callback back to our challenge row. */
   reference?: string;
+  /**
+   * Values the provider echoes back in its delivery report. Fast2SMS maps
+   * these to udf1/udf2; other providers have equivalent passthrough fields.
+   * They carry an id and an HMAC — never the OTP.
+   */
+  correlationId?: string;
+  correlationSignature?: string;
 };
 
+/**
+ * The outcome of handing a message to a provider.
+ *
+ * There is deliberately no `sent` or `delivered` member. No SMS gateway can
+ * confirm handset receipt synchronously — the HTTP response only says the
+ * request was accepted for delivery. Conflating the two is how a system ends
+ * up telling a customer "we sent you a code" when the carrier dropped it.
+ *
+ * Handset receipt arrives later and asynchronously, via a delivery report.
+ */
 export type SmsResult =
-  | { status: 'sent'; provider: string; messageId: string }
-  | { status: 'queued'; provider: string; messageId: string }
+  | {
+      status: 'accepted';
+      provider: string;
+      /** Provider-side correlation id; the key a delivery report arrives under. */
+      messageId: string;
+    }
   | { status: 'failed'; provider: string; error: string; retryable: boolean };
 
 export interface SmsProvider {

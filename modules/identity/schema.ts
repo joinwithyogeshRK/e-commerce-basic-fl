@@ -102,6 +102,32 @@ export const phoneIdentities = pgTable(
 export const otpPurposeEnum = pgEnum('otp_purpose', ['login', 'account_recovery', 'step_up']);
 
 /**
+ * SMS delivery lifecycle.
+ *
+ * These five states exist because the previous free-text column conflated
+ * "the gateway accepted our API call" with "the customer received an SMS".
+ * They are not the same event, they can be minutes apart, and they can
+ * disagree — a carrier may drop a message the gateway happily accepted.
+ *
+ *   pending           challenge created; not yet handed to a provider
+ *   provider_accepted provider returned a request id. NOT delivered.
+ *   delivered         a delivery report confirmed handset receipt
+ *   failed            provider rejected it, or a report said it failed
+ *   unknown           accepted, but no report arrived within the DLR window
+ *
+ * `unknown` is a deliberate terminal state rather than leaving a row stuck in
+ * `provider_accepted` forever: "we never found out" is a real outcome and
+ * support needs to be able to see it.
+ */
+export const smsDeliveryStatusEnum = pgEnum('sms_delivery_status', [
+  'pending',
+  'provider_accepted',
+  'delivered',
+  'failed',
+  'unknown',
+]);
+
+/**
  * One-time passcode challenge.
  *
  * The code itself is never stored. What is stored is an HMAC-SHA256 digest
@@ -135,9 +161,21 @@ export const otpChallenges = pgTable(
     lockedAt: timestamp('locked_at', { withTimezone: true, mode: 'date' }),
     requestIp: varchar('request_ip', { length: 45 }),
     userAgent: text('user_agent'),
-    deliveryStatus: varchar('delivery_status', { length: 24 }).notNull().default('pending'),
+    deliveryStatus: smsDeliveryStatusEnum('delivery_status').notNull().default('pending'),
     deliveryProvider: varchar('delivery_provider', { length: 40 }),
+    /** Provider correlation id; the key delivery reports arrive under. */
     providerMessageId: varchar('provider_message_id', { length: 128 }),
+    /** When the provider accepted the request — not when it was delivered. */
+    providerAcceptedAt: timestamp('provider_accepted_at', { withTimezone: true, mode: 'date' }),
+    /** Handset receipt, set only by a delivery report. */
+    deliveredAt: timestamp('delivered_at', { withTimezone: true, mode: 'date' }),
+    deliveryFailedAt: timestamp('delivery_failed_at', { withTimezone: true, mode: 'date' }),
+    deliveryFailureReason: varchar('delivery_failure_reason', { length: 200 }),
+    /**
+     * Timestamp of the delivery event last applied. Reports can arrive out of
+     * order, so an older event must not overwrite a newer one.
+     */
+    deliveryUpdatedAt: timestamp('delivery_updated_at', { withTimezone: true, mode: 'date' }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -148,7 +186,77 @@ export const otpChallenges = pgTable(
       .on(t.phoneE164, t.expiresAt)
       .where(sql`${t.consumedAt} IS NULL AND ${t.lockedAt} IS NULL`),
     index('otp_challenges_expiry_idx').on(t.expiresAt),
+    // Delivery reports arrive keyed by the provider's request id.
+    index('otp_challenges_provider_message_idx')
+      .on(t.providerMessageId)
+      .where(sql`${t.providerMessageId} IS NOT NULL`),
+    // Drives the sweeper that retires challenges no report ever arrived for.
+    index('otp_challenges_awaiting_dlr_idx')
+      .on(t.deliveryStatus, t.createdAt)
+      .where(sql`${t.deliveryStatus} = 'provider_accepted'`),
     check('otp_challenges_attempts_bounded', sql`${t.attempts} <= ${t.maxAttempts}`),
+  ]
+);
+
+/**
+ * Delivery reports received from an SMS provider.
+ *
+ * Append-only and kept separate from `otp_challenges` on purpose:
+ *
+ *  - A report may arrive for a request id we do not recognise (a message sent
+ *    by another system sharing the account, or a forgery). Those are recorded
+ *    for forensics without being allowed to touch a challenge row.
+ *  - Providers retry. `eventFingerprint` is UNIQUE, so a replayed event is a
+ *    no-op insert rather than a double state transition.
+ *  - Reports are evidence. Keeping the raw event lets us reconstruct what a
+ *    provider actually claimed, separately from what we concluded.
+ *
+ * No OTP value is ever written here. The Fast2SMS DLR payload does not carry
+ * message text, and our own correlation fields carry an id and an HMAC — never
+ * the code.
+ */
+export const smsDeliveryReports = pgTable(
+  'sms_delivery_reports',
+  {
+    id: primaryId(),
+    provider: varchar('provider', { length: 40 }).notNull(),
+    /** Provider's request id. Not a foreign key — unknown ids are kept. */
+    providerMessageId: varchar('provider_message_id', { length: 128 }).notNull(),
+    challengeId: uuid('challenge_id').references(() => otpChallenges.id, {
+      onDelete: 'set null',
+    }),
+    /** Verbatim provider status, e.g. "delivered" | "failed". */
+    rawStatus: varchar('raw_status', { length: 40 }).notNull(),
+    status: smsDeliveryStatusEnum('status').notNull(),
+    statusDescription: varchar('status_description', { length: 300 }),
+    failureReason: varchar('failure_reason', { length: 300 }),
+    deliveryAttempt: integer('delivery_attempt'),
+    /** Provider's retry counter for the webhook POST itself. */
+    postAttempt: integer('post_attempt'),
+    /** Provider-reported event time; the ordering key. */
+    eventAt: timestamp('event_at', { withTimezone: true, mode: 'date' }),
+    /**
+     * Hash of the identifying fields. UNIQUE, so a retried or replayed webhook
+     * cannot be applied twice.
+     */
+    eventFingerprint: varchar('event_fingerprint', { length: 64 }).notNull(),
+    /** True when the per-message HMAC in udf2 verified. */
+    authenticated: boolean('authenticated').notNull().default(false),
+    /** Whether this event actually changed the challenge's state. */
+    applied: boolean('applied').notNull().default(false),
+    ignoredReason: varchar('ignored_reason', { length: 80 }),
+    sourceIp: varchar('source_ip', { length: 45 }),
+    /** Scrubbed copy of the event for forensics. */
+    payload: jsonb('payload').$type<Record<string, unknown>>(),
+    receivedAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('sms_delivery_reports_fingerprint_uq').on(t.eventFingerprint),
+    index('sms_delivery_reports_message_idx').on(t.providerMessageId, t.receivedAt),
+    index('sms_delivery_reports_challenge_idx').on(t.challengeId),
+    index('sms_delivery_reports_unmatched_idx')
+      .on(t.receivedAt)
+      .where(sql`${t.challengeId} IS NULL`),
   ]
 );
 

@@ -15,6 +15,13 @@
       "when": 1796967241061,
       "tag": "0001_phone_otp_authentication",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796973625049,
+      "tag": "0002_sms_delivery_reports",
+      "breakpoints": true
     }
   ]
 }
