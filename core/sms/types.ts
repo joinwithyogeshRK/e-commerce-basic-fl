@@ -11,7 +11,22 @@
 export type SmsMessage = {
   /** E.164 destination. */
   to: string;
+  /**
+   * Rendered message text. Used by providers that accept free-form content.
+   * Template-based providers ignore it in favour of `variables`.
+   */
   body: string;
+  /**
+   * Ordered values for a pre-approved template's placeholders.
+   *
+   * Indian DLT regulation forbids sending arbitrary transactional text: the
+   * template is registered with the regulator and the API receives only a
+   * template id plus its variable values. Carrying both shapes keeps the
+   * interface provider-independent — a free-text provider reads `body`, a
+   * template provider reads `variables` — without either leaking into the
+   * authentication service.
+   */
+  variables?: string[];
   /** Correlates a provider callback back to our challenge row. */
   reference?: string;
 };

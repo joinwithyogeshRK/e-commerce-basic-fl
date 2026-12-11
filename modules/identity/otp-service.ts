@@ -134,9 +134,15 @@ export async function requestOtp(input: RequestOtpInput): Promise<RequestOtpResu
   // infrastructure detail.
   const delivery = await sendSms({
     to: phone.e164,
+    // Free-text form, used by providers that accept arbitrary content and by
+    // the mock adapter so a developer can read the code.
     body: `${code} is your Atlas & Oak verification code. It expires in ${Math.round(
       env.OTP_TTL_SECONDS / 60
     )} minutes. Do not share it with anyone.`,
+    // Template form, used by DLT providers. The registered template must
+    // contain exactly one {#var#} placeholder, which receives the code.
+    // Sending a different count returns Fast2SMS error 434.
+    variables: [code],
     reference: challenge.id,
   });
 

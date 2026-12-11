@@ -1,4 +1,5 @@
-import { ConsoleSmsProvider } from './console-provider';
+import { Fast2SmsProvider } from './fast2sms-provider';
+import { MockSmsProvider } from './mock-provider';
 import type { SmsMessage, SmsProvider, SmsResult } from './types';
 import { env } from '../config/env';
 import { log } from '../observability/context';
@@ -9,22 +10,19 @@ export type { SmsMessage, SmsProvider, SmsResult } from './types';
 /**
  * Provider registry.
  *
- * Selecting a provider is configuration, not a code change. To add Twilio or
- * MSG91: implement `SmsProvider`, register it below, set `SMS_PROVIDER`. No
- * authentication code is touched.
+ * Selecting a provider is configuration, not a code change: implement
+ * `SmsProvider`, register it below, set `SMS_PROVIDER`. No authentication code
+ * is touched. Fast2SMS is the current provider; swapping to Twilio, AWS SNS or
+ * another vendor is a new entry here plus an environment change.
  *
- *   Twilio   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER
- *            POST https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json
- *   MSG91    MSG91_AUTH_KEY, MSG91_SENDER_ID, MSG91_TEMPLATE_ID   (India, DLT)
- *   AWS SNS  AWS_REGION + IAM role; SNS Publish with an SMS attribute
- *
- * India additionally requires DLT registration of the sender ID and the exact
- * message template before any transactional SMS is delivered. That is an
- * account-level prerequisite, not something this code can satisfy.
+ * India requires DLT registration of the sender ID and of the exact message
+ * template before any transactional SMS is delivered. That is an account-level
+ * prerequisite no code can satisfy — see docs/ARCHITECTURE.md §12.
  */
 
 const registry: Record<string, () => SmsProvider> = {
-  console: () => new ConsoleSmsProvider(),
+  mock: () => new MockSmsProvider(),
+  fast2sms: () => new Fast2SmsProvider(),
 };
 
 let instance: SmsProvider | null = null;
@@ -32,7 +30,9 @@ let instance: SmsProvider | null = null;
 export function getSmsProvider(): SmsProvider {
   if (instance) return instance;
 
-  const key = env.SMS_PROVIDER;
+  // SMS_MOCK_MODE is an explicit developer override. The environment
+  // validator refuses it outside development, so it cannot reach production.
+  const key = env.SMS_MOCK_MODE ? 'mock' : env.SMS_PROVIDER;
   const factory = registry[key];
 
   if (!factory) {

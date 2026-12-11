@@ -384,13 +384,7 @@ credential.
 Authentication depends on the `SmsProvider` interface, never on a vendor SDK.
 Delivery is a side effect of `requestOtp`, not a step inside verification, so a
 provider outage degrades delivery without breaking the ability to verify a code
-already in a customer's hand.
-
-**Only the `console` adapter is implemented. No SMS is delivered to a real
-handset by this codebase today.** It writes to the log, and `core/config/env.ts`
-refuses to boot staging or production while it is selected — a silent no-op in
-production would look exactly like a working integration until customers could
-not sign in.
+already in a customer's hand. See §12 for the Fast2SMS integration.
 
 ### OTP lifecycle
 
@@ -443,3 +437,133 @@ Opaque 256-bit token in an `httpOnly`, `secure`, `sameSite=lax` cookie; only
 its SHA-256 digest is stored. Stateful rather than JWT so that suspending an
 account takes effect immediately. Sliding expiry is throttled to one write per
 hour. Rotated on every authentication; revoked individually or in bulk.
+
+---
+
+## 12. Fast2SMS integration
+
+Fast2SMS is the configured SMS provider. It is used for **delivery only** —
+Atlas & Oak generates, stores and verifies every OTP itself.
+
+### Provider abstraction
+
+```
+core/sms/types.ts            SmsProvider, SmsMessage, SmsResult
+core/sms/index.ts            registry + sendSms() (never throws)
+core/sms/mock-provider.ts    MockSmsProvider    — development and tests
+core/sms/fast2sms-provider.ts Fast2SmsProvider  — DLT transactional route
+```
+
+`modules/identity/otp-service.ts` calls `sendSms()` and nothing else. The word
+"fast2sms" appears in exactly one implementation file and one registry entry;
+swapping to Twilio, AWS SNS or Gupshup is a new file plus one registry line, with
+no change to authentication logic.
+
+`SmsMessage` carries both `body` (free text) and `variables` (template values)
+so a free-text provider and a template provider can share one interface without
+either leaking into the authentication service.
+
+### Verified API contract
+
+Confirmed against the official documentation at `docs.fast2sms.com` on
+**11 December 2026**. No endpoint, field or response shape below is inferred.
+
+| | |
+| --- | --- |
+| Endpoint | `POST https://www.fast2sms.com/dev/bulkV2` |
+| Auth | `Authorization: <API_KEY>` — raw key, **no** `Bearer` prefix |
+| Body | `{ route: "dlt", sender_id, message, variables_values, numbers }` |
+| `message` | a DLT **Message ID**, not message text |
+| `variables_values` | pipe-separated template values |
+| `numbers` | 10-digit Indian mobile |
+| Success | `{ return: true, request_id: string, message: string[] }` |
+| Failure | `{ return: false, status_code: number, message: string }` |
+
+Sources: `reference/dlt-sms-single`, `reference/authorization`,
+`reference/error-code-list`.
+
+**Response validation.** A 2xx status alone is not treated as success —
+Fast2SMS signals failure with `return: false` in the body, so the body is the
+authority. Acceptance is reported as `queued`, never `sent`: the API
+acknowledges acceptance for delivery, not handset receipt.
+
+**Error handling.** 30 documented status codes are classified permanent vs
+retryable; permanent failures are never retried because a retry burns quota
+with no chance of a different outcome. Codes needing an operator (415 account
+blocked, 416 no balance, 430/431 key dead, 996/998/999 account not activated)
+are logged at `error` with `needsOperator: true`. A 10-second timeout bounds
+the request so a slow provider cannot hang a sign-in; network errors, timeouts
+and non-JSON bodies all produce a failed `SmsResult` rather than an exception.
+
+### Why not the Fast2SMS OTP API
+
+Fast2SMS also exposes `POST /dev/otp/send` and `POST /dev/otp/verify`, which
+generate **and verify** codes server-side. We evaluated and rejected that mode:
+
+1. **Undocumented security semantics.** The verify page states only that there
+   is a "limited number of verification attempts" — no number, no expiry
+   default, no explicit single-use guarantee. Account-takeover defence cannot
+   rest on unspecified third-party behaviour.
+2. **Availability coupling.** Delegating verification makes a Fast2SMS outage
+   a total sign-in outage, even for a code already in the customer's hand.
+   Today delivery and verification are independent.
+3. **India-only.** `mobile` is documented as `^[0-9]{10}$`. Our identities are
+   E.164 and the product supports international numbers.
+4. **It removes little.** Local rate limiting, audit, account provisioning and
+   session issuance are needed either way, so the "duplication" avoided is one
+   hash comparison — in exchange for the three costs above.
+
+Switching later is contained: implement the two calls in `Fast2SmsProvider`,
+make `otp_challenges.code_hash` nullable, and branch in `verifyOtp`.
+
+### Configuration
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `SMS_PROVIDER` | yes | `mock` or `fast2sms` |
+| `SMS_MOCK_MODE` | no | `true` forces mock; **refused outside development** |
+| `FAST2SMS_API_KEY` | prod | Dashboard → Dev API / Settings → API Key |
+| `FAST2SMS_SENDER_ID` | prod | 3–6 letters, DLT-approved |
+| `FAST2SMS_MESSAGE_ID` | prod | DLT Message/Template ID — not text |
+| `FAST2SMS_BASE_URL` | no | Test override |
+
+The key is read only by `core/sms/fast2sms-provider.ts`, never prefixed
+`NEXT_PUBLIC_`, never returned in a response, and never logged. Logs carry a
+masked number, the status code and the request id only.
+
+The registered DLT template must contain **exactly one** `{#var#}` placeholder,
+which receives the OTP. A different count returns error 434.
+
+### Development vs production
+
+**Development** — `SMS_MOCK_MODE=true`. Nothing is sent and no credit is spent.
+Retrieve a test OTP three ways: the `MOCK SMS` block on the server console; the
+`devCode` field in the `/api/v1/auth/otp/request` response; or the
+"Development only" notice in the verification UI. `devCode` is omitted when
+`APP_ENV=production`.
+
+**Production** — `SMS_PROVIDER=fast2sms`, `SMS_MOCK_MODE=false`, all three
+credentials present. `core/config/env.ts` **refuses to boot** if mock delivery
+is enabled or a credential is missing. There is no silent fallback: an
+unconfigured provider returns a failed `SmsResult`, it does not quietly use the
+mock. All four guards are verified by test.
+
+### Production activation — NOT satisfied by code
+
+Fast2SMS will not deliver in production until the **account** satisfies:
+
+| Requirement | Evidence |
+| --- | --- |
+| DLT entity, sender ID and template registration (TRAI mandate) | `reference/dlt-sms` requires a DLT-approved sender ID and a Message ID from DLT Manager |
+| Website / business verification | error **996** — "complete website verification" |
+| At least one paid transaction ≥ ₹100 | error **999** — "You need to complete one transaction of 100 INR or more before using API route" |
+| DLT route enabled on the account | error **998** — "Route is blocked in your account, use DLT SMS route" |
+| Recipient not on the Fast2SMS DND list | error **427** |
+
+Error 999 means **free trial credits do not unlock the API route** — a paid
+transaction is a documented prerequisite.
+
+**No SMS has been delivered to a real handset by this codebase. Every test runs
+against a stubbed `fetch`.** Until an end-to-end send succeeds against the live
+API with a real DLT template, Fast2SMS must be treated as integrated but
+unverified.

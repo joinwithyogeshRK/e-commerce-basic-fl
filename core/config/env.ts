@@ -44,11 +44,27 @@ const serverSchema = z.object({
   RATE_LIMIT_ENABLED: bool.default(true),
 
   /**
-   * SMS delivery. Only the `console` adapter is implemented today; it logs
-   * instead of sending and refuses to run in production, so a production
-   * deployment must register a real provider before authentication works.
+   * SMS delivery provider key, resolved against the registry in core/sms.
+   * `mock` logs instead of sending and is refused outside development.
    */
-  SMS_PROVIDER: z.string().min(1).default('console'),
+  SMS_PROVIDER: z.string().min(1).default('mock'),
+
+  /**
+   * Explicit opt-in to mock delivery. Overrides SMS_PROVIDER so a developer
+   * can flip one flag, and is refused in production by the cross-field rules
+   * below — mock mode must never be reachable by accident.
+   */
+  SMS_MOCK_MODE: bool.default(false),
+
+  /* --- Fast2SMS (https://docs.fast2sms.com) --- */
+  /** Server-side secret. Never exposed to the browser; never logged. */
+  FAST2SMS_API_KEY: z.string().min(10).optional(),
+  /** 3–6 letter DLT-approved sender ID, e.g. "FSTSMS". */
+  FAST2SMS_SENDER_ID: z.string().min(3).max(6).optional(),
+  /** DLT Message ID (template id) from the DLT Manager — not message text. */
+  FAST2SMS_MESSAGE_ID: z.string().min(1).optional(),
+  /** Override for tests pointing at a local stub. */
+  FAST2SMS_BASE_URL: z.string().url().optional(),
   OTP_TTL_SECONDS: z.coerce.number().int().min(60).max(900).default(300),
   OTP_MAX_ATTEMPTS: z.coerce.number().int().min(3).max(10).default(5),
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(15).max(300).default(60),
@@ -78,13 +94,33 @@ function load(): ServerEnv {
     const missing: string[] = [];
     if (!e.DATABASE_URL) missing.push('DATABASE_URL');
     if (!e.AUTH_SECRET) missing.push('AUTH_SECRET');
-    // The console adapter logs codes instead of sending them. Allowing it in
-    // production would mean nobody can sign in, discovered only in the wild.
-    if (e.SMS_PROVIDER === 'console') {
+    // Mock delivery logs codes instead of sending them. Allowing it outside
+    // development would mean nobody can sign in — discovered only in the wild.
+    if (e.SMS_PROVIDER === 'mock' || e.SMS_MOCK_MODE) {
       throw new Error(
-        `SMS_PROVIDER="console" is a development adapter and cannot be used when APP_ENV=${e.APP_ENV}. ` +
-          'Register a real SMS provider in core/sms/index.ts and set SMS_PROVIDER.'
+        `Mock SMS delivery cannot be used when APP_ENV=${e.APP_ENV}. ` +
+          'Set SMS_MOCK_MODE=false and SMS_PROVIDER to a real provider (e.g. fast2sms).'
       );
+    }
+
+    // Fail at startup rather than at a customer's first sign-in attempt.
+    if (e.SMS_PROVIDER === 'fast2sms') {
+      const missing = (
+        [
+          ['FAST2SMS_API_KEY', e.FAST2SMS_API_KEY],
+          ['FAST2SMS_SENDER_ID', e.FAST2SMS_SENDER_ID],
+          ['FAST2SMS_MESSAGE_ID', e.FAST2SMS_MESSAGE_ID],
+        ] as const
+      )
+        .filter(([, v]) => !v)
+        .map(([k]) => k);
+
+      if (missing.length) {
+        throw new Error(
+          `SMS_PROVIDER="fast2sms" requires: ${missing.join(', ')}. ` +
+            'See .env.example and docs/ARCHITECTURE.md §12.'
+        );
+      }
     }
     if (missing.length) {
       throw new Error(
