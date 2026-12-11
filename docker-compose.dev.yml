@@ -1,0 +1,25 @@
+# Local Postgres for development and the integration test suite.
+# Production uses Neon; this exists so concurrency tests run against real
+# Postgres semantics (row locks, SKIP LOCKED, CHECK constraints) rather than
+# a mock that cannot reproduce them.
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: atlas_oak_pg
+    environment:
+      POSTGRES_USER: atlas
+      POSTGRES_PASSWORD: atlas_local_dev
+      POSTGRES_DB: atlas_oak
+    ports:
+      - '55432:5432'
+    command: ['postgres', '-c', 'max_connections=200', '-c', 'log_statement=none']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U atlas -d atlas_oak']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - atlas_pg_data:/var/lib/postgresql/data
+
+volumes:
+  atlas_pg_data:

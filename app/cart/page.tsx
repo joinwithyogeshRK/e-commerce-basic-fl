@@ -9,7 +9,8 @@ import { money } from '@/lib/format';
 import { coupons } from '@/lib/seed';
 
 export default function CartPage() {
-  const { lines, setQty, remove, subtotal, totals, coupon, couponError, applyCoupon, clearCoupon, count } = useCart();
+  const { lines, setQty, remove, totals, coupon, couponError, applyCoupon, clearCoupon, count } =
+    useCart();
   const [code, setCode] = useState('');
   const t = totals(0);
 

@@ -1,0 +1,201 @@
+import { cookies } from 'next/headers';
+import type { NextRequest } from 'next/server';
+import { z } from 'zod';
+import { failure, success } from './api-response';
+import { AppError, toAppError } from '../errors/app-error';
+import { runWithContext, log } from '../observability/context';
+import { correlationId } from '../ids';
+import { resolveSession, SESSION_COOKIE, type SessionPrincipal } from '../security/session';
+import { requirePermission, type Permission } from '../security/rbac';
+import { enforceRateLimit, POLICIES, type RateLimitPolicy } from '../security/rate-limit';
+import { withIdempotency } from './idempotency';
+
+/**
+ * The single HTTP boundary.
+ *
+ * Every /api/v1 route handler is wrapped by `route()`, which is the one place
+ * that: establishes request context, authenticates, authorises, rate limits,
+ * validates input, applies idempotency and converts errors into the response
+ * envelope. Handlers below this line receive validated input and a resolved
+ * principal, and may simply throw AppError.
+ *
+ * Centralising it means a new endpoint cannot *forget* a security control —
+ * the control is in the wrapper, not in a checklist.
+ */
+
+export type RouteContext<TBody, TQuery, TParams> = {
+  req: NextRequest;
+  body: TBody;
+  query: TQuery;
+  params: TParams;
+  principal: SessionPrincipal | null;
+  requestId: string;
+};
+
+type Schemas<TBody, TQuery, TParams> = {
+  body?: z.ZodType<TBody>;
+  query?: z.ZodType<TQuery>;
+  params?: z.ZodType<TParams>;
+};
+
+export type RouteOptions<TBody, TQuery, TParams> = {
+  /** `required` rejects anonymous callers; `optional` resolves if present. */
+  auth?: 'none' | 'optional' | 'required';
+  permission?: Permission;
+  rateLimit?: RateLimitPolicy;
+  /** Requires an Idempotency-Key header and dedupes on it. */
+  idempotency?: { scope: string };
+  schemas?: Schemas<TBody, TQuery, TParams>;
+  /** Success status; defaults to 200. */
+  status?: number;
+};
+
+function clientIdentifier(req: NextRequest, principal: SessionPrincipal | null): string {
+  if (principal) return `user:${principal.userId}`;
+  const fwd = req.headers.get('x-forwarded-for');
+  const ip = fwd?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || 'unknown';
+  return `ip:${ip}`;
+}
+
+export function route<TBody = undefined, TQuery = undefined, TParams = undefined, TResult = unknown>(
+  options: RouteOptions<TBody, TQuery, TParams>,
+  handler: (ctx: RouteContext<TBody, TQuery, TParams>) => Promise<TResult>
+) {
+  // Next 15 type-checks the exported handler signature against its generated
+  // RouteContext, which declares `params` as required (an already-resolved
+  // empty object for static routes). An optional second argument fails that
+  // check, so it is declared required and read defensively.
+  return async (
+    req: NextRequest,
+    segment: { params: Promise<Record<string, string>> }
+  ): Promise<Response> => {
+    const incomingId = req.headers.get('x-request-id');
+    const requestId = incomingId && /^[\w-]{8,64}$/.test(incomingId) ? incomingId : correlationId();
+
+    return runWithContext({ requestId, correlationId: requestId }, async () => {
+      const started = Date.now();
+      let rlHeaders: Record<string, string> = {};
+
+      try {
+        /* ---------- authentication ---------- */
+        let principal: SessionPrincipal | null = null;
+        if (options.auth && options.auth !== 'none') {
+          const jar = await cookies();
+          principal = await resolveSession(jar.get(SESSION_COOKIE)?.value);
+          if (options.auth === 'required' && !principal) throw AppError.unauthenticated();
+        }
+
+        /* ---------- authorisation ---------- */
+        if (options.permission) requirePermission(principal, options.permission);
+
+        /* ---------- rate limiting ---------- */
+        if (options.rateLimit) {
+          rlHeaders = await enforceRateLimit(
+            clientIdentifier(req, principal),
+            options.rateLimit
+          );
+        }
+
+        /* ---------- validation ---------- */
+        const rawParams = segment?.params ? await segment.params : {};
+        const url = new URL(req.url);
+        const rawQuery = Object.fromEntries(url.searchParams.entries());
+
+        let rawBody: unknown = undefined;
+        if (options.schemas?.body) {
+          try {
+            rawBody = await req.json();
+          } catch {
+            throw AppError.validation('Request body must be valid JSON');
+          }
+        }
+
+        const body = parse(options.schemas?.body, rawBody, 'body') as TBody;
+        const query = parse(options.schemas?.query, rawQuery, 'query') as TQuery;
+        const params = parse(options.schemas?.params, rawParams, 'params') as TParams;
+
+        const ctx: RouteContext<TBody, TQuery, TParams> = {
+          req,
+          body,
+          query,
+          params,
+          principal,
+          requestId,
+        };
+
+        /* ---------- execution (optionally idempotent) ---------- */
+        let result: TResult;
+        let replayed = false;
+
+        if (options.idempotency) {
+          const key = req.headers.get('idempotency-key');
+          if (!key || key.length < 8 || key.length > 255) {
+            throw AppError.validation(
+              'An Idempotency-Key header (8–255 characters) is required for this operation.'
+            );
+          }
+          const outcome = await withIdempotency<TResult>(
+            {
+              scope: options.idempotency.scope,
+              key,
+              userId: principal?.userId,
+              payload: rawBody ?? rawQuery,
+            },
+            async () => ({ value: await handler(ctx) })
+          );
+          result = outcome.value;
+          replayed = outcome.status === 'replayed';
+        } else {
+          result = await handler(ctx);
+        }
+
+        log().info('http.request', {
+          method: req.method,
+          path: url.pathname,
+          status: options.status ?? 200,
+          durationMs: Date.now() - started,
+          userId: principal?.userId,
+          replayed,
+        });
+
+        return success(result, {
+          status: options.status ?? 200,
+          headers: { ...rlHeaders, 'x-request-id': requestId, ...(replayed ? { 'idempotent-replay': 'true' } : {}) },
+        });
+      } catch (e) {
+        const appError = toAppError(e);
+        const url = new URL(req.url);
+
+        // 5xx is our fault and gets a stack; 4xx is the caller's and does not.
+        const level = appError.status >= 500 ? 'error' : 'warn';
+        log()[level]('http.error', {
+          method: req.method,
+          path: url.pathname,
+          status: appError.status,
+          code: appError.code,
+          durationMs: Date.now() - started,
+          error: appError.status >= 500 ? appError : appError.message,
+        });
+
+        return failure(appError, { ...rlHeaders, 'x-request-id': requestId });
+      }
+    });
+  };
+}
+
+function parse<T>(schema: z.ZodType<T> | undefined, value: unknown, where: string): T | undefined {
+  if (!schema) return undefined;
+  const result = schema.safeParse(value);
+  if (!result.success) {
+    throw AppError.validation(`Invalid ${where}`, {
+      issues: result.error.issues.map((i) => ({
+        path: i.path.join('.'),
+        message: i.message,
+        code: i.code,
+      })),
+    });
+  }
+  return result.data;
+}
+
+export { POLICIES };
