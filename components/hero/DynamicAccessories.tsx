@@ -1,11 +1,12 @@
 'use client';
 
 import Image from 'next/image';
+import type { CSSProperties } from 'react';
 import { AnimatePresence, motion, type MotionValue } from 'framer-motion';
 import { useCycle, usePreloadNext } from '@/lib/hooks';
 import { useParallaxOffset } from './HeroParallax';
 import TiltCard from './TiltCard';
-import { HERO_ACCESSORIES, TIMING } from '@/lib/hero-config';
+import { EASE, HERO_ACCESSORIES, TIMING } from '@/lib/hero-config';
 
 /**
  * Cycles the watch, rings and bracelets inside a single fixed tile.
@@ -39,17 +40,33 @@ export default function DynamicAccessories({
             <AnimatePresence initial={false} mode="sync">
               <motion.div
                 key={item.id}
-                initial={animate ? { opacity: 0, scale: 0.86, rotate: -7 } : false}
-                animate={{ opacity: 1, scale: 1, rotate: 0 }}
-                exit={{ opacity: 0, scale: 1.08, rotate: 6 }}
-                transition={{ duration: animate ? TIMING.productTransition : 0, ease: [0.22, 1, 0.36, 1] }}
+                initial={animate ? { opacity: 0, scale: 0.82, rotate: -9, filter: 'blur(6px)' } : false}
+                animate={{
+                  opacity: 1,
+                  scale: 1,
+                  rotate: 0,
+                  filter: 'blur(0px)',
+                  transition: animate
+                    ? {
+                        duration: TIMING.productEnter,
+                        delay: TIMING.productEnterDelay,
+                        ease: EASE.arrive,
+                      }
+                    : { duration: 0 },
+                }}
+                exit={{
+                  opacity: 0,
+                  scale: 1.12,
+                  rotate: 7,
+                  filter: 'blur(5px)',
+                  transition: { duration: TIMING.productExit, ease: EASE.depart },
+                }}
                 className="absolute inset-0"
                 style={{ transform: 'translateZ(28px)' }}
               >
-                <motion.div
-                  animate={animate ? { y: [0, -7, 0], rotate: [0, 1.6, 0] } : undefined}
-                  transition={animate ? { duration: 7, repeat: Infinity, ease: 'easeInOut' } : undefined}
-                  className="relative h-full w-full"
+                <div
+                  style={{ '--float-y': '-13px', '--float-r': '2.4deg', '--dur': '4.6s' } as CSSProperties}
+                  className={`relative h-full w-full ${animate ? 'ambient-float' : ''}`}
                 >
                   <Image
                     src={item.src}
@@ -60,7 +77,7 @@ export default function DynamicAccessories({
                     className="select-none object-contain p-[16%] pb-[30%] drop-shadow-[0_14px_22px_rgba(21,20,15,0.16)]"
                     draggable={false}
                   />
-                </motion.div>
+                </div>
               </motion.div>
             </AnimatePresence>
 
@@ -73,10 +90,9 @@ export default function DynamicAccessories({
               <AnimatePresence mode="wait">
                 <motion.div
                   key={item.id}
-                  initial={{ opacity: 0, y: 7 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -5 }}
-                  transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+                  initial={{ opacity: 0, y: 9 }}
+                  animate={{ opacity: 1, y: 0, transition: { duration: 0.45, delay: 0.18, ease: EASE.arrive } }}
+                  exit={{ opacity: 0, y: -6, transition: { duration: 0.22, ease: EASE.depart } }}
                 >
                   <p className="truncate text-[11.5px] font-medium leading-tight sm:text-[12.5px]">
                     {item.name}

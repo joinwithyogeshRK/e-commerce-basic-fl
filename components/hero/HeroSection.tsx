@@ -11,7 +11,7 @@ import DynamicFashionModel from './DynamicFashionModel';
 import DynamicAccessories from './DynamicAccessories';
 import DynamicSneakers from './DynamicSneakers';
 import { usePrefersReducedMotion, useMediaQuery, useCycle } from '@/lib/hooks';
-import { FABRIC_SETS, HERO_MODELS, MOBILE_FABRIC_COUNT, TIMING } from '@/lib/hero-config';
+import { EASE, FABRIC_SETS, HERO_MODELS, MOBILE_FABRIC_COUNT, TIMING } from '@/lib/hero-config';
 
 /**
  * The Atlas & Oak campaign hero.
@@ -21,6 +21,19 @@ import { FABRIC_SETS, HERO_MODELS, MOBILE_FABRIC_COUNT, TIMING } from '@/lib/her
  * silk drifting behind an alternating male/female shot, with the accessory
  * and footwear tiles cycling their own colourways beside it.
  */
+/**
+ * Staged reveal for the stage children — frame first, then the tiles.
+ * Under prefers-reduced-motion it degrades to a plain fade with no travel.
+ */
+const reveal = (y: number, scale: number, motionOk: boolean) => ({
+  hidden: motionOk ? { opacity: 0, y, scale } : { opacity: 0 },
+  shown: {
+    opacity: 1,
+    ...(motionOk ? { y: 0, scale: 1 } : {}),
+    transition: { duration: motionOk ? 1 : 0.3, ease: EASE.arrive },
+  },
+});
+
 export default function HeroSection() {
   const sectionRef = useRef<HTMLElement>(null);
   const reduced = usePrefersReducedMotion();
@@ -68,9 +81,9 @@ export default function HeroSection() {
         {/* ---------------- copy (unchanged) ---------------- */}
         <motion.div
           style={{ y: copyY, opacity: copyOpacity }}
-          initial={{ opacity: 0, y: 22 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+          initial={animate ? { opacity: 0, y: 22 } : { opacity: 0 }}
+          animate={animate ? { opacity: 1, y: 0 } : { opacity: 1 }}
+          transition={{ duration: animate ? 0.7 : 0.3, ease: EASE.arrive }}
           className="relative z-10"
         >
           <p className="eyebrow">Autumn / Winter 2026</p>
@@ -99,21 +112,33 @@ export default function HeroSection() {
 
         {/* ---------------- campaign stage ---------------- */}
         <motion.div
-          initial={{ opacity: 0, scale: 1.03 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
+          variants={{
+            hidden: {},
+            shown: { transition: { staggerChildren: animate ? 0.14 : 0, delayChildren: animate ? 0.12 : 0 } },
+          }}
+          initial="hidden"
+          animate="shown"
           className="relative aspect-[1/1.02] w-full sm:aspect-[1/0.92] lg:aspect-[6/5]"
         >
           {/* model frame */}
-          <div className="absolute inset-y-0 left-0 w-[60%] overflow-hidden rounded-[28px] border border-line bg-gradient-to-b from-[#f6f2ec] to-[#e9e3d8] shadow-card sm:w-[61%]">
+          <motion.div
+            variants={reveal(18, 1.04, animate)}
+            className="absolute inset-y-0 left-0 w-[60%] overflow-hidden rounded-[28px] border border-line bg-gradient-to-b from-[#f6f2ec] to-[#e9e3d8] shadow-card sm:w-[61%]"
+          >
             <motion.div style={{ y: fabricY }} className="absolute inset-0">
               <AnimatePresence initial={false} mode="sync">
                 <motion.div
                   key={activeModel.id}
                   initial={animate ? { opacity: 0 } : false}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: animate ? TIMING.modelTransition : 0, ease: 'easeInOut' }}
+                  animate={{
+                    opacity: 1,
+                    transition: {
+                      duration: animate ? TIMING.fabricSwap : 0,
+                      delay: animate ? TIMING.fabricSwapDelay : 0,
+                      ease: EASE.arrive,
+                    },
+                  }}
+                  exit={{ opacity: 0, transition: { duration: TIMING.fabricSwap * 0.8, ease: EASE.depart } }}
                   className="absolute inset-0"
                 >
                   <FlowingFabric
@@ -137,17 +162,17 @@ export default function HeroSection() {
               scrollY={modelY}
               scrollScale={modelScale}
             />
-          </div>
+          </motion.div>
 
           {/* accessories tile */}
-          <div className="absolute right-0 top-0 aspect-square w-[37%]">
+          <motion.div variants={reveal(22, 0.96, animate)} className="absolute right-0 top-0 aspect-square w-[37%]">
             <DynamicAccessories animate={animate} scrollY={accessoryY} scrollOpacity={productOpacity} />
-          </div>
+          </motion.div>
 
           {/* footwear tile */}
-          <div className="absolute bottom-0 right-0 aspect-square w-[37%]">
+          <motion.div variants={reveal(26, 0.96, animate)} className="absolute bottom-0 right-0 aspect-square w-[37%]">
             <DynamicSneakers animate={animate} scrollY={sneakerY} scrollOpacity={productOpacity} />
-          </div>
+          </motion.div>
         </motion.div>
       </HeroParallax>
     </section>

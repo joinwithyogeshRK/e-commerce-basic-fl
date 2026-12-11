@@ -1,11 +1,12 @@
 'use client';
 
 import Image from 'next/image';
+import type { CSSProperties } from 'react';
 import { AnimatePresence, motion, type MotionValue } from 'framer-motion';
 import { useCycle, usePreloadNext } from '@/lib/hooks';
 import { useParallaxOffset } from './HeroParallax';
 import TiltCard from './TiltCard';
-import { HERO_SNEAKERS, TIMING } from '@/lib/hero-config';
+import { EASE, HERO_SNEAKERS, TIMING } from '@/lib/hero-config';
 
 /**
  * Cycles the five colourways inside one fixed tile. All five were placed on
@@ -37,17 +38,35 @@ export default function DynamicSneakers({
             <AnimatePresence initial={false} mode="sync">
               <motion.div
                 key={item.id}
-                initial={animate ? { opacity: 0, scale: 0.9, rotate: 5, x: 14 } : false}
-                animate={{ opacity: 1, scale: 1, rotate: 0, x: 0 }}
-                exit={{ opacity: 0, scale: 1.04, rotate: -4, x: -14 }}
-                transition={{ duration: animate ? TIMING.productTransition : 0, ease: [0.22, 1, 0.36, 1] }}
+                initial={animate ? { opacity: 0, scale: 0.92, rotate: 6, x: 34, filter: 'blur(6px)' } : false}
+                animate={{
+                  opacity: 1,
+                  scale: 1,
+                  rotate: 0,
+                  x: 0,
+                  filter: 'blur(0px)',
+                  transition: animate
+                    ? {
+                        duration: TIMING.productEnter,
+                        delay: TIMING.productEnterDelay,
+                        ease: EASE.arrive,
+                      }
+                    : { duration: 0 },
+                }}
+                exit={{
+                  opacity: 0,
+                  scale: 1.02,
+                  rotate: -5,
+                  x: -34,
+                  filter: 'blur(5px)',
+                  transition: { duration: TIMING.productExit, ease: EASE.depart },
+                }}
                 className="absolute inset-0"
                 style={{ transform: 'translateZ(26px)' }}
               >
-                <motion.div
-                  animate={animate ? { y: [0, -6, 0], rotate: [0, -1.4, 0] } : undefined}
-                  transition={animate ? { duration: 6.4, repeat: Infinity, ease: 'easeInOut' } : undefined}
-                  className="relative h-full w-full"
+                <div
+                  style={{ '--float-y': '-11px', '--float-r': '-2.2deg', '--dur': '5.4s' } as CSSProperties}
+                  className={`relative h-full w-full ${animate ? 'ambient-float' : ''}`}
                 >
                   <Image
                     src={item.src}
@@ -58,7 +77,7 @@ export default function DynamicSneakers({
                     className="select-none object-contain p-[10%] pb-[28%] drop-shadow-[0_14px_20px_rgba(21,20,15,0.16)]"
                     draggable={false}
                   />
-                </motion.div>
+                </div>
               </motion.div>
             </AnimatePresence>
 
@@ -71,10 +90,9 @@ export default function DynamicSneakers({
               <AnimatePresence mode="wait">
                 <motion.div
                   key={item.id}
-                  initial={{ opacity: 0, y: 7 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -5 }}
-                  transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+                  initial={{ opacity: 0, y: 9 }}
+                  animate={{ opacity: 1, y: 0, transition: { duration: 0.45, delay: 0.18, ease: EASE.arrive } }}
+                  exit={{ opacity: 0, y: -6, transition: { duration: 0.22, ease: EASE.depart } }}
                   className="min-w-0"
                 >
                   <p className="truncate text-[11.5px] font-medium leading-tight sm:text-[12.5px]">

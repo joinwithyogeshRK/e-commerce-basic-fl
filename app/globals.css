@@ -65,9 +65,74 @@ body {
   .text-balance { text-wrap: balance; }
 }
 
+
+/* ------------------------------------------------------------------ *
+ *  Ambient hero motion.
+ *
+ *  These loops live in CSS rather than JS on purpose: they sit inside an
+ *  <AnimatePresence initial={false}> subtree, which suppresses mount
+ *  animations for every descendant, so a JS keyframe loop there never
+ *  starts. CSS also keeps them off the main thread entirely, and the
+ *  reduced-motion block at the end of this file disables them for free.
+ * ------------------------------------------------------------------ */
+
+@keyframes silk-drift {
+  0%,
+  100% {
+    transform: rotate(var(--silk-r0, 0deg)) translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: rotate(var(--silk-r1, 0deg))
+      translate3d(var(--silk-dx, 0px), var(--silk-dy, 0px), 0)
+      scale(var(--silk-ds, 1));
+  }
+}
+
+@keyframes product-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, var(--float-y, -10px), 0) rotate(var(--float-r, 0deg));
+  }
+}
+
+@keyframes model-breath {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) scale(1.012);
+  }
+}
+
+.ambient-silk,
+.ambient-float,
+.ambient-breath {
+  animation-duration: var(--dur, 16s);
+  animation-delay: var(--delay, 0s);
+  animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+.ambient-silk {
+  animation-name: silk-drift;
+}
+.ambient-float {
+  animation-name: product-float;
+}
+.ambient-breath {
+  animation-name: model-breath;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
     transition-duration: .001ms !important;
   }
 }

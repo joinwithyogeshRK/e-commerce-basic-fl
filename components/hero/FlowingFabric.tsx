@@ -2,15 +2,20 @@
 
 import Image from 'next/image';
 import { motion } from 'framer-motion';
+import type { CSSProperties } from 'react';
 import { useParallaxOffset } from './HeroParallax';
 import type { FabricLayer } from '@/lib/hero-config';
 
 /**
- * Silk ribbons drifting behind the model. Each layer loops on its own clock
- * and reacts to the pointer at its own depth, which is what sells the sense
- * of a real campaign set rather than a flat collage.
+ * Silk drifting behind the model. Each ribbon loops on its own clock and
+ * reacts to the pointer at its own depth, which is what reads as a set with
+ * real distance in it rather than a flat collage.
  *
- * Only transform/opacity are animated, so the whole layer stays on the GPU.
+ * The drift loop is CSS: this subtree sits under <AnimatePresence
+ * initial={false}>, which suppresses mount animations for every descendant,
+ * so a JS keyframe loop here silently never starts. CSS also keeps the loop
+ * off the main thread. Framer still drives the pointer parallax on the outer
+ * element, so the two transforms never fight over one node.
  */
 export default function FlowingFabric({
   layers,
@@ -45,6 +50,16 @@ function Ribbon({
 }) {
   const { x, y } = useParallaxOffset(layer.depth);
 
+  const driftVars = {
+    '--silk-r0': `${layer.rotate}deg`,
+    '--silk-r1': `${layer.rotate + layer.drift.rotate}deg`,
+    '--silk-dx': `${layer.drift.x}px`,
+    '--silk-dy': `${layer.drift.y}px`,
+    '--silk-ds': layer.drift.scale,
+    '--dur': `${layer.duration}s`,
+    '--delay': `${-layer.delay}s`,
+  } as CSSProperties;
+
   return (
     <motion.div
       style={{
@@ -59,30 +74,9 @@ function Ribbon({
       }}
       className="absolute"
     >
-      <motion.div
-        initial={{ rotate: layer.rotate, scale: 1 }}
-        animate={
-          animate
-            ? {
-                rotate: [layer.rotate, layer.rotate + layer.drift.rotate, layer.rotate],
-                scale: [1, layer.drift.scale, 1],
-                x: [0, layer.drift.x, 0],
-                y: [0, layer.drift.y, 0],
-              }
-            : { rotate: layer.rotate }
-        }
-        transition={
-          animate
-            ? {
-                duration: layer.duration,
-                delay: layer.delay,
-                repeat: Infinity,
-                ease: 'easeInOut',
-                times: [0, 0.5, 1],
-              }
-            : undefined
-        }
-        className="relative aspect-[3/2] w-full"
+      <div
+        style={animate ? driftVars : { transform: `rotate(${layer.rotate}deg)` }}
+        className={`relative aspect-[3/2] w-full ${animate ? 'ambient-silk' : ''}`}
       >
         <Image
           src={layer.src}
@@ -94,7 +88,7 @@ function Ribbon({
           className="select-none object-contain"
           draggable={false}
         />
-      </motion.div>
+      </div>
     </motion.div>
   );
 }

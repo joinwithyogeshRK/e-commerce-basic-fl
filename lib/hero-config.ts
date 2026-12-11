@@ -47,11 +47,28 @@ export type FabricLayer = {
 /* ------------------------------------------------------------------ */
 
 export const TIMING = {
-  model: 5600,
+  model: 6000,
   accessory: 3400,
   sneaker: 3800,
-  modelTransition: 1.5,
-  productTransition: 0.75,
+  /** The outgoing shot accelerates away before the incoming one arrives —
+   *  an offset dissolve, so the two figures never sit at 50% together. */
+  modelExit: 0.78,
+  modelExitOpacity: 0.56,
+  modelEnter: 1.05,
+  modelEnterDelay: 0.34,
+  /** The palette turns over inside the blur dip — never behind a sharp shot. */
+  fabricSwap: 0.6,
+  fabricSwapDelay: 0.34,
+  productExit: 0.5,
+  productEnter: 0.8,
+  productEnterDelay: 0.16,
+} as const;
+
+/** Decelerating arrival vs accelerating departure — never the same curve. */
+export const EASE = {
+  arrive: [0.16, 1, 0.3, 1],
+  depart: [0.45, 0, 0.9, 0.6],
+  silk: [0.37, 0, 0.63, 1],
 } as const;
 
 export const SPRING = {
@@ -162,25 +179,25 @@ export const FABRIC_SETS: Record<HeroModel['id'], FabricLayer[]> = {
   male: [
     {
       id: 'm-blue', src: '/hero/fabric/fabric-blue.webp',
-      left: -14, top: 10, width: 70, rotate: -6, opacity: 0.5, blur: 0.8, depth: 26,
-      duration: 26, delay: 0, drift: { x: 20, y: -14, rotate: 7, scale: 1.07 },
+      left: -12, top: 12, width: 60, rotate: -6, opacity: 0.58, blur: 0.7, depth: 26,
+      duration: 15, delay: 0, drift: { x: 40, y: -28, rotate: 14, scale: 1.08 },
     },
     {
       id: 'm-white', src: '/hero/fabric/fabric-white.webp',
       left: 42, top: 44, width: 72, rotate: 14, opacity: 0.6, blur: 0.8, depth: 18,
-      duration: 32, delay: 1.4, drift: { x: -22, y: 16, rotate: -9, scale: 1.09 },
+      duration: 19, delay: 1.1, drift: { x: -34, y: 30, rotate: -16, scale: 1.1 },
     },
   ],
   female: [
     {
       id: 'f-pink', src: '/hero/fabric/fabric-pink.webp',
-      left: -16, top: 10, width: 66, rotate: -6, opacity: 0.5, blur: 0.8, depth: 26,
-      duration: 27, delay: 0, drift: { x: 20, y: -15, rotate: 8, scale: 1.08 },
+      left: -14, top: 12, width: 58, rotate: -6, opacity: 0.56, blur: 0.7, depth: 26,
+      duration: 16, delay: 0, drift: { x: 38, y: -26, rotate: 15, scale: 1.09 },
     },
     {
       id: 'f-purple', src: '/hero/fabric/fabric-purple.webp',
       left: 46, top: 40, width: 66, rotate: 12, opacity: 0.5, blur: 0.9, depth: 20,
-      duration: 31, delay: 1.2, drift: { x: -20, y: 16, rotate: -10, scale: 1.09 },
+      duration: 20, delay: 0.9, drift: { x: -32, y: 28, rotate: -17, scale: 1.11 },
     },
   ],
 };
