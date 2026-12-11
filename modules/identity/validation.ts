@@ -1,57 +1,73 @@
 import { z } from 'zod';
 
 /**
- * Validation schemas live beside their domain and are the single definition of
- * what the system accepts. The HTTP layer parses with these; TypeScript types
- * are inferred from them, so a schema change breaks compilation at every call
- * site rather than failing silently at runtime.
+ * Identity validation.
+ *
+ * Phone is the authentication identity. There is no password schema and no
+ * email-based credential schema anywhere in this module, by design.
  */
-
-export const emailSchema = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .min(3)
-  .max(320)
-  .email('Enter a valid email address');
 
 /**
- * Minimum length is the control that actually matters; composition rules push
- * users toward predictable patterns. 12 characters, no arbitrary ceiling below
- * the KDF's own limit. (NIST SP 800-63B.)
+ * Loose at the edge, strict in the service.
+ *
+ * This only rejects obvious junk and caps length; `normalisePhone` does the
+ * real E.164 parsing and mobile-line check. Keeping the authoritative rule in
+ * one place means the HTTP schema and the service can never disagree.
  */
-export const passwordSchema = z
+export const phoneInputSchema = z
   .string()
-  .min(12, 'Use at least 12 characters')
-  .max(200, 'Password is too long');
+  .trim()
+  .min(6, 'Enter your mobile number')
+  .max(24)
+  .regex(/^[+0-9()\-.\s]+$/, 'Enter a valid mobile number');
 
-export const loginSchema = z.object({
-  email: emailSchema,
-  // Not `passwordSchema`: an existing account may predate a policy change, and
-  // rejecting it at login would lock the user out of their own account.
-  password: z.string().min(1).max(200),
+export const countryCodeSchema = z
+  .string()
+  .trim()
+  .length(2)
+  .toUpperCase()
+  .regex(/^[A-Z]{2}$/, 'Country must be a two-letter ISO code');
+
+export const requestOtpSchema = z.object({
+  phone: phoneInputSchema,
+  country: countryCodeSchema.optional(),
 });
 
-export const registerSchema = z.object({
-  email: emailSchema,
-  password: passwordSchema,
+export const verifyOtpSchema = z.object({
+  phone: phoneInputSchema,
+  // Digits only, bounded. Length is re-checked in the service.
+  code: z.string().trim().regex(/^\d{4,8}$/, 'Enter the code from your SMS'),
+  country: countryCodeSchema.optional(),
+  /** Where to send the user afterwards. Validated as a safe relative path. */
+  next: z
+    .string()
+    .max(512)
+    .regex(/^\/(?!\/)[\w\-./?=&%#]*$/, 'Invalid redirect target')
+    .optional(),
+});
+
+/** Optional contact details — never required, never a login factor. */
+export const profileSchema = z.object({
   firstName: z.string().trim().min(1).max(100).optional(),
   lastName: z.string().trim().min(1).max(100).optional(),
+  email: z.string().trim().toLowerCase().email().max(320).optional(),
+  locale: z.string().trim().max(16).optional(),
 });
 
 export const addressSchema = z.object({
   type: z.enum(['shipping', 'billing']).default('shipping'),
   fullName: z.string().trim().min(2).max(200),
-  phone: z.string().trim().min(7).max(32),
+  phone: phoneInputSchema,
   line1: z.string().trim().min(4).max(255),
   line2: z.string().trim().max(255).optional(),
   city: z.string().trim().min(2).max(120),
   state: z.string().trim().min(2).max(120),
   postalCode: z.string().trim().min(3).max(24),
-  countryCode: z.string().trim().length(2).toUpperCase().default('IN'),
+  countryCode: countryCodeSchema.default('IN'),
   isDefault: z.boolean().default(false),
 });
 
-export type LoginInput = z.infer<typeof loginSchema>;
-export type RegisterInput = z.infer<typeof registerSchema>;
+export type RequestOtpBody = z.infer<typeof requestOtpSchema>;
+export type VerifyOtpBody = z.infer<typeof verifyOtpSchema>;
+export type ProfileInput = z.infer<typeof profileSchema>;
 export type AddressInput = z.infer<typeof addressSchema>;

@@ -34,11 +34,12 @@ const nav = [
 
 export default function AdminShell({
   children,
-  email,
+  identity,
   roles,
 }: {
   children: React.ReactNode;
-  email: string;
+  /** Phone in E.164 — the authentication identity for this account. */
+  identity: string;
   roles: string[];
 }) {
   const pathname = usePathname();
@@ -80,7 +81,7 @@ export default function AdminShell({
 
           <div className="flex shrink-0 items-center gap-2">
             <span className="hidden text-[12px] text-ink-muted xl:inline">
-              {email} · {roles.join(', ')}
+              {identity} · {roles.join(', ')}
             </span>
             <Link href="/" className="btn-ghost btn-sm">
               <Store size={14} /> Storefront

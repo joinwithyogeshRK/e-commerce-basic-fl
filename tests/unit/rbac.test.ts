@@ -13,7 +13,8 @@ import type { SessionPrincipal } from '@/core/security/session';
 const principal = (over: Partial<SessionPrincipal> = {}): SessionPrincipal => ({
   sessionId: 's1',
   userId: 'user-1',
-  email: 'a@b.c',
+  phoneE164: '+919876543210',
+  email: null,
   status: 'active',
   roles: [ROLES.CUSTOMER],
   permissions: new Set<string>(),

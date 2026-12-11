@@ -181,6 +181,9 @@ catalogue changes. A cursor on `(created_at, id)` is an index seek at any depth.
 ```mermaid
 erDiagram
     users ||--o| user_profiles : has
+    users ||--|{ phone_identities : "authenticates via"
+    users ||--o{ auth_events : "audited by"
+    phone_identities }o--o{ otp_challenges : "challenged by (phone_e164)"
     users ||--o{ sessions : opens
     users ||--o{ addresses : saves
     users ||--o{ user_roles : granted
@@ -244,6 +247,15 @@ erDiagram
   reports drift rather than auto-correcting, so evidence survives.
 - `addresses` has a partial unique index enforcing at most one default per
   `(user, type)` — in the database, not in application code.
+- `phone_identities.phone_e164` is UNIQUE. That single constraint is what
+  guarantees "one phone number must not create multiple accounts", even when
+  two verification requests for a brand-new number arrive at the same instant:
+  Postgres arbitrates, not application code.
+- `otp_challenges` is keyed by phone number, **not** by a user foreign key. A
+  challenge must be issuable for a number that has no account yet, and the
+  request path must behave identically either way.
+- `users` has **no credential column**. `email` is nullable, optional contact
+  data with a partial unique index, and is never an authentication factor.
 
 ---
 
@@ -277,8 +289,13 @@ reconcile. Order-level discounts are apportioned to lines with an explicit
 | --- | --- | --- | --- | --- |
 | Database | Docker Postgres 17 | Docker Postgres 17 (separate db) | Neon | Neon |
 | `DB_DRIVER` | `node` | `node` | `neon` | `neon` |
+| `SMS_PROVIDER` | `console` | recording stub | **required real provider** | **required real provider** |
 | Rate limiting | on | on | on | on |
 | `AUTH_SECRET` | dev value | test value | required | required |
+
+`AUTH_SECRET` is both the session pepper and the OTP HMAC key. Rotating it
+invalidates every live session and every outstanding OTP — which is the correct
+emergency response, but not a routine operation.
 
 `core/config/env.ts` validates at startup and **refuses to boot** staging or
 production without `DATABASE_URL` and `AUTH_SECRET`.
@@ -288,3 +305,141 @@ HTTP request per statement and cannot run a multi-statement transaction, which
 would make `BEGIN … SELECT FOR UPDATE … COMMIT` impossible — exactly what
 inventory and order creation require. The WebSocket `Pool` is the production
 driver. Migrations always use a direct, unpooled connection.
+
+---
+
+## 10. Authentication
+
+**Phone number + SMS OTP. There is no password anywhere in this system**, and
+no email-based credential or recovery path. `users` carries no credential
+column at all, so there is nothing for credential stuffing to match and no
+dormant password path for anyone to re-enable later.
+
+### Flow
+
+```
+POST /api/v1/auth/otp/request
+  rate limit by IP  ──┐
+  normalise to E.164  │  both axes enforced before any work
+  rate limit by phone ─┘
+  resend cooldown check (server-side, against the last challenge)
+  retire any live challenge for this number   ← only one code valid at a time
+  generate 6 digits (crypto.randomInt)
+  store HMAC-SHA256(phone:code, AUTH_SECRET)  ← never the code
+  hand to SmsProvider (side effect; failure does not fail the request)
+  → { phoneMasked, expiresInSeconds, resendAvailableInSeconds }
+     identical shape whether or not an account exists
+
+POST /api/v1/auth/otp/verify
+  PHASE 1 (own transaction — commits its bookkeeping)
+    SELECT … FOR UPDATE on the newest live challenge
+    expired?        → lock it, return verdict
+    hash mismatch?  → attempts += 1, lock at ceiling, return verdict
+    match           → UPDATE … WHERE consumed_at IS NULL AND NOT locked
+                      AND expires_at > now()  ← atomic consumption
+  PHASE 2 (own transaction)
+    resolve or provision the account
+    revoke ALL existing sessions           ← rotation
+    mint a new session, set httpOnly cookie
+  → { userId, isNewAccount, roles, redirectTo }
+```
+
+**Why two phases.** The attempt counter and lock-out flag are written on the
+*rejection* path. If they shared a transaction with the caller's failure, the
+rollback would erase them and the per-challenge attempt ceiling would be
+decorative — an attacker would get unlimited guesses at a six-digit code inside
+the validity window. Phase 1 therefore commits its bookkeeping and *returns* a
+verdict rather than throwing. This was caught by an integration test, not by
+review.
+
+If phase 2 fails the code is already spent and the user requests a new one. No
+account is half-created and no session exists: failing closed is correct here.
+
+### Why these choices
+
+| Decision | Reasoning |
+| --- | --- |
+| HMAC-SHA256 with a pepper, not a slow KDF | A six-digit code has ~20 bits of entropy; no hash cost makes that search hard for anyone holding the pepper. A slow KDF would only hand an attacker CPU exhaustion on an unauthenticated endpoint. Brute force is bounded by the attempt ceiling, the 5-minute expiry and the rate limiter. The pepper (in the environment, not the database) is what makes a database dump insufficient. |
+| Phone bound into the digest | A hash captured for one number cannot be replayed against a challenge issued for another. |
+| No separate register endpoint | A first-time number is provisioned on first successful verification. Two endpoints would mean one of them reveals whether a number is registered — exactly the enumeration oracle being avoided. |
+| Identical response for known and unknown numbers | `/otp/request` must not be an account-existence oracle. Same shape, same fields, same status. |
+| One error message for every rejection reason | "No challenge", "wrong code", "expired" and "locked" all return the same `UNAUTHENTICATED` message. |
+| Session rotation on every verification | An attacker holding a session from a previous device loses it the moment the owner re-verifies. |
+| E.164 as the only stored form | `+91 98765 43210`, `09876543210` and `+919876543210` are one identity. Storing the raw input would invite a second, un-normalised lookup path and defeat the UNIQUE constraint. |
+| Mobile-line check | A landline can never receive the SMS; accepting one creates an account that can never sign in again. |
+
+### Role assignment
+
+Provisioning grants `customer` and nothing else. No role is read from the
+request anywhere on the authentication path, so **a customer self-granting
+seller or admin is not expressible** — not merely rejected. Seller and admin
+grants are written by administrative flows only.
+
+Staff use the same login form; what separates an administrator from a customer
+is the role grant resolved server-side after verification, never a different
+credential.
+
+### SMS provider
+
+Authentication depends on the `SmsProvider` interface, never on a vendor SDK.
+Delivery is a side effect of `requestOtp`, not a step inside verification, so a
+provider outage degrades delivery without breaking the ability to verify a code
+already in a customer's hand.
+
+**Only the `console` adapter is implemented. No SMS is delivered to a real
+handset by this codebase today.** It writes to the log, and `core/config/env.ts`
+refuses to boot staging or production while it is selected — a silent no-op in
+production would look exactly like a working integration until customers could
+not sign in.
+
+### OTP lifecycle
+
+| Stage | Rule |
+| --- | --- |
+| Validity | `OTP_TTL_SECONDS` (default 300) |
+| Attempts | `OTP_MAX_ATTEMPTS` (default 5), then the challenge locks permanently |
+| Resend | `OTP_RESEND_COOLDOWN_SECONDS` (default 60) |
+| Supersession | Requesting a new code retires every live challenge for that number |
+| Retention | Spent rows deleted after 24h by `identity.purge_otp_challenges`; `auth_events` keeps the durable record |
+
+### Rate limiting
+
+| Policy | Limit | Window | Purpose |
+| --- | --- | --- | --- |
+| `otp_req_phone` | 5 | 1h | SMS-bombing a victim; burning our SMS spend |
+| `otp_req_ip` | 20 | 1h | Enumeration from one host |
+| `otp_verify_phone` | 10 | 15m | Brute force against one number |
+| `otp_verify_ip` | 50 | 15m | Distributed guessing from one host |
+
+Both axes are enforced; either can reject. The phone key is the *normalised*
+number, so varying the spelling does not reset the budget.
+
+---
+
+## 11. Authentication routes
+
+| Route | Purpose | Guard |
+| --- | --- | --- |
+| `/login` | Phone entry → OTP entry | Redirects if already signed in |
+| `/register` | Same flow, different copy | Redirects if already signed in |
+| `/verify-otp` | Standalone verification | Number is re-entered, never taken from the query string |
+| `/auth/callback` | Post-auth landing, routes by role | Resolves an existing session; never creates one |
+| `/account` | Customer area | `requireUser` |
+
+| Endpoint | Auth | Rate limit | Notes |
+| --- | --- | --- | --- |
+| `POST /api/v1/auth/otp/request` | none | IP + phone | Enumeration-safe response |
+| `POST /api/v1/auth/otp/verify` | none | IP + phone | Atomic consumption, session rotation |
+| `POST /api/v1/auth/logout` | optional | — | Revokes the session, clears the cookie |
+| `GET /api/v1/auth/session` | optional | — | Resolved principal + permissions |
+
+`/verify-otp` deliberately does not accept the number as a query parameter:
+that would leak it into browser history, referrer headers and server logs, and
+would let an attacker pre-fill a victim's number on a phishing page.
+
+### Session management
+
+Opaque 256-bit token in an `httpOnly`, `secure`, `sameSite=lax` cookie; only
+its SHA-256 digest is stored. Stateful rather than JWT so that suspending an
+account takes effect immediately. Sliding expiry is throttled to one write per
+hour. Rotated on every authentication; revoked individually or in bulk.

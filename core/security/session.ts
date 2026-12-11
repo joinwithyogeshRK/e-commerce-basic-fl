@@ -1,7 +1,15 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { and, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import { getDb, type Executor } from '../db/client';
-import { sessions, users, userRoles, roles, rolePermissions, permissions } from '../db/schema';
+import {
+  permissions,
+  phoneIdentities,
+  rolePermissions,
+  roles,
+  sessions,
+  userRoles,
+  users,
+} from '../db/schema';
 import { env } from '../config/env';
 import { AppError } from '../errors/app-error';
 
@@ -26,7 +34,10 @@ const TOKEN_BYTES = 32;
 export type SessionPrincipal = {
   sessionId: string;
   userId: string;
-  email: string;
+  /** Primary phone in E.164 — the authentication identity. */
+  phoneE164: string | null;
+  /** Optional contact address. Never an authentication factor. */
+  email: string | null;
   status: string;
   roles: string[];
   permissions: Set<string>;
@@ -61,7 +72,7 @@ export async function createSession(
   const token = generateSessionToken();
   const expiresAt = sessionExpiry();
 
-  const [row] = await (exec as typeof getDb extends never ? never : ReturnType<typeof getDb>)
+  const [row] = await (exec as ReturnType<typeof getDb>)
     .insert(sessions)
     .values({
       userId,
@@ -96,6 +107,7 @@ export async function resolveSession(
       sessionId: sessions.id,
       userId: users.id,
       email: users.email,
+      phoneE164: phoneIdentities.phoneE164,
       status: users.status,
       roleKey: roles.key,
       sellerId: userRoles.sellerId,
@@ -103,6 +115,10 @@ export async function resolveSession(
     })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
+    .leftJoin(
+      phoneIdentities,
+      and(eq(phoneIdentities.userId, users.id), eq(phoneIdentities.isPrimary, true))
+    )
     .leftJoin(userRoles, eq(userRoles.userId, users.id))
     .leftJoin(roles, eq(roles.id, userRoles.roleId))
     .leftJoin(rolePermissions, eq(rolePermissions.roleId, roles.id))
@@ -129,6 +145,7 @@ export async function resolveSession(
     sessionId: head.sessionId,
     userId: head.userId,
     email: head.email,
+    phoneE164: head.phoneE164,
     status: head.status,
     roles: [...new Set(rows.map((r) => r.roleKey).filter((v): v is string => !!v))],
     permissions: new Set(rows.map((r) => r.permissionKey).filter((v): v is string => !!v)),

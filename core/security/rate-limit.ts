@@ -39,9 +39,18 @@ export type RateLimitPolicy = {
 
 /** Policies for the endpoints that actually need protection. */
 export const POLICIES = {
-  login: { name: 'login', limit: 10, windowMs: 15 * 60_000 },
-  register: { name: 'register', limit: 5, windowMs: 60 * 60_000 },
-  passwordReset: { name: 'password_reset', limit: 5, windowMs: 60 * 60_000 },
+  /**
+   * OTP request, limited on two independent axes:
+   *   byPhone — stops one number being spammed with SMS (and stops an
+   *             attacker burning our SMS budget on a victim's handset)
+   *   byIp    — stops one host enumerating many numbers
+   * Both are enforced; either can reject.
+   */
+  otpRequestByPhone: { name: 'otp_req_phone', limit: 5, windowMs: 60 * 60_000 },
+  otpRequestByIp: { name: 'otp_req_ip', limit: 20, windowMs: 60 * 60_000 },
+  /** Verification is the brute-force surface, so it is tighter still. */
+  otpVerifyByPhone: { name: 'otp_verify_phone', limit: 10, windowMs: 15 * 60_000 },
+  otpVerifyByIp: { name: 'otp_verify_ip', limit: 50, windowMs: 15 * 60_000 },
   checkout: { name: 'checkout', limit: 20, windowMs: 60_000 },
   writeApi: { name: 'write_api', limit: 120, windowMs: 60_000 },
   readApi: { name: 'read_api', limit: 600, windowMs: 60_000 },

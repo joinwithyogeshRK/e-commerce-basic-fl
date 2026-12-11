@@ -7,6 +7,7 @@ import { claimJobs, completeJob, failJob, reapStuckJobs } from './queue';
 import { jobPayloads, JOB_TYPES, type JobHandler, type JobType } from './types';
 import { expireStaleReservations } from '@/modules/inventory/reservation-service';
 import { purgeExpiredIdempotencyRecords } from '../http/idempotency';
+import { purgeExpiredOtpChallenges } from '@/modules/identity/otp-service';
 import { reconcileInventoryBalances } from '@/modules/inventory/reconciliation';
 
 /** Handler registry. A job type with no handler fails loudly rather than silently. */
@@ -32,6 +33,12 @@ const handlers: { [K in JobType]?: JobHandler<K> } = {
       .where(lt(sessions.expiresAt, new Date(Date.now() - 7 * 86_400_000)))
       .returning({ id: sessions.id });
     return { summary: { purged: rows.length } };
+  },
+  [JOB_TYPES.PURGE_OTP_CHALLENGES]: async (payload) => {
+    // auth_events keeps the durable record, so deleting spent challenges
+    // loses nothing forensically.
+    const purged = await purgeExpiredOtpChallenges(payload.retentionHours * 3_600_000);
+    return { summary: { purged } };
   },
   [JOB_TYPES.RECONCILE_INVENTORY]: async (payload) => {
     const drift = await reconcileInventoryBalances(payload.variantId);

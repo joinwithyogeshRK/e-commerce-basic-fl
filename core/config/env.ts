@@ -43,6 +43,18 @@ const serverSchema = z.object({
 
   RATE_LIMIT_ENABLED: bool.default(true),
 
+  /**
+   * SMS delivery. Only the `console` adapter is implemented today; it logs
+   * instead of sending and refuses to run in production, so a production
+   * deployment must register a real provider before authentication works.
+   */
+  SMS_PROVIDER: z.string().min(1).default('console'),
+  OTP_TTL_SECONDS: z.coerce.number().int().min(60).max(900).default(300),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().min(3).max(10).default(5),
+  OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(15).max(300).default(60),
+  /** Fallback region for numbers typed without a country code. */
+  DEFAULT_PHONE_COUNTRY: z.string().length(2).default('IN'),
+
   /** Shared secret the cron scheduler presents to /api/v1/jobs/run. */
   JOB_RUNNER_TOKEN: z.string().min(16).optional(),
 });
@@ -66,6 +78,14 @@ function load(): ServerEnv {
     const missing: string[] = [];
     if (!e.DATABASE_URL) missing.push('DATABASE_URL');
     if (!e.AUTH_SECRET) missing.push('AUTH_SECRET');
+    // The console adapter logs codes instead of sending them. Allowing it in
+    // production would mean nobody can sign in, discovered only in the wild.
+    if (e.SMS_PROVIDER === 'console') {
+      throw new Error(
+        `SMS_PROVIDER="console" is a development adapter and cannot be used when APP_ENV=${e.APP_ENV}. ` +
+          'Register a real SMS provider in core/sms/index.ts and set SMS_PROVIDER.'
+      );
+    }
     if (missing.length) {
       throw new Error(
         `Missing required environment variables for APP_ENV=${e.APP_ENV}: ${missing.join(', ')}`

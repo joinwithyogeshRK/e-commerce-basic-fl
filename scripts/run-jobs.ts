@@ -17,6 +17,7 @@ async function main() {
     await enqueue(JOB_TYPES.PURGE_IDEMPOTENCY, {}, { uniqueKey: 'recurring:purge-idem' });
     await enqueue(JOB_TYPES.PURGE_RATE_LIMITS, {}, { uniqueKey: 'recurring:purge-rl' });
     await enqueue(JOB_TYPES.PURGE_EXPIRED_SESSIONS, {}, { uniqueKey: 'recurring:purge-sessions' });
+    await enqueue(JOB_TYPES.PURGE_OTP_CHALLENGES, { retentionHours: 24 }, { uniqueKey: 'recurring:purge-otp' });
     console.log('[jobs] recurring jobs enqueued');
   }
 

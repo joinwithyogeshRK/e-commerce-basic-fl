@@ -1,8 +1,10 @@
 import { relations, sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -26,29 +28,172 @@ export const userStatusEnum = pgEnum('user_status', [
 ]);
 
 /**
- * Authentication record. Deliberately narrow: credentials and lifecycle only.
- * Personal data lives in `user_profiles` so that PII can be exported, redacted
- * or encrypted independently of the login path.
+ * Account record.
+ *
+ * The authentication identity is a phone number, held in `phone_identities`.
+ * This table carries no credential at all: there is no password column, by
+ * design, so there is nothing here for a credential-stuffing attack to match
+ * and no dormant password path for someone to re-enable later.
+ *
+ * `email` is optional contact data only. It is never required to register or
+ * sign in and is never an authentication factor.
  */
 export const users = pgTable(
   'users',
   {
     id: primaryId(),
-    email: varchar('email', { length: 320 }).notNull(),
-    /** scrypt digest: `scrypt$N$r$p$salt$hash`. Never a plaintext password. */
-    passwordHash: text('password_hash'),
-    status: userStatusEnum('status').notNull().default('pending_verification'),
+    /** Optional contact address. Not an authentication identity. */
+    email: varchar('email', { length: 320 }),
+    status: userStatusEnum('status').notNull().default('active'),
     emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true, mode: 'date' }),
     lastLoginAt: timestamp('last_login_at', { withTimezone: true, mode: 'date' }),
-    failedLoginCount: integer('failed_login_count').notNull().default(0),
-    lockedUntil: timestamp('locked_until', { withTimezone: true, mode: 'date' }),
     ...timestamps,
     deletedAt: deletedAt(),
   },
   (t) => [
-    // Case-insensitive uniqueness: "A@x.com" and "a@x.com" are one account.
-    uniqueIndex('users_email_lower_uq').on(sql`lower(${t.email})`),
+    // Unique only where present: most accounts will never supply an email.
+    uniqueIndex('users_email_lower_uq')
+      .on(sql`lower(${t.email})`)
+      .where(sql`${t.email} IS NOT NULL`),
     index('users_status_idx').on(t.status),
+  ]
+);
+
+/**
+ * Phone identity — the primary authentication identity.
+ *
+ * `phoneE164` is the normalised form (+<country><national>, digits only) and
+ * carries a UNIQUE constraint. That single constraint is what guarantees the
+ * business rule "one phone number must not create multiple accounts", even
+ * when two verification requests for a brand-new number arrive at the same
+ * instant: the database arbitrates, not application code.
+ *
+ * The raw input is deliberately not stored. "+91 98765 43210",
+ * "09876543210" and "+919876543210" are one identity, and keeping the raw
+ * string invites a second, un-normalised lookup path.
+ */
+export const phoneIdentities = pgTable(
+  'phone_identities',
+  {
+    id: primaryId(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** E.164, e.g. +919876543210. Max 15 digits per the standard, plus '+'. */
+    phoneE164: varchar('phone_e164', { length: 16 }).notNull(),
+    /** ISO 3166-1 alpha-2, kept for formatting and regional policy. */
+    countryCode: varchar('country_code', { length: 2 }).notNull(),
+    verifiedAt: timestamp('verified_at', { withTimezone: true, mode: 'date' }),
+    isPrimary: boolean('is_primary').notNull().default(true),
+    lastLoginAt: timestamp('last_login_at', { withTimezone: true, mode: 'date' }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('phone_identities_e164_uq').on(t.phoneE164),
+    index('phone_identities_user_idx').on(t.userId),
+    // At most one primary number per account.
+    uniqueIndex('phone_identities_one_primary_uq')
+      .on(t.userId)
+      .where(sql`${t.isPrimary} = true`),
+    check('phone_identities_e164_format', sql`${t.phoneE164} ~ '^\\+[1-9][0-9]{6,14}$'`),
+  ]
+);
+
+export const otpPurposeEnum = pgEnum('otp_purpose', ['login', 'account_recovery', 'step_up']);
+
+/**
+ * One-time passcode challenge.
+ *
+ * The code itself is never stored. What is stored is an HMAC-SHA256 digest
+ * keyed with a server-side pepper (AUTH_SECRET) that lives outside the
+ * database. A plain SHA-256 of a six-digit code is brute-forceable from a
+ * database dump in microseconds; the pepper means a dump alone is not enough.
+ *
+ * A slow KDF is deliberately NOT used here. The entropy of a 6-digit code is
+ * tiny no matter how slowly it is hashed, so the real defences are the short
+ * expiry, the attempt ceiling and the rate limiter. Making verification
+ * expensive would only hand an attacker a CPU-exhaustion vector on an
+ * unauthenticated endpoint.
+ *
+ * Challenges are keyed by phone number rather than by user, because a login
+ * request for an unregistered number must behave identically to one for a
+ * registered number — otherwise the endpoint is an account-existence oracle.
+ */
+export const otpChallenges = pgTable(
+  'otp_challenges',
+  {
+    id: primaryId(),
+    phoneE164: varchar('phone_e164', { length: 16 }).notNull(),
+    purpose: otpPurposeEnum('purpose').notNull().default('login'),
+    /** HMAC-SHA256(code, AUTH_SECRET) as hex. Never the code. */
+    codeHash: varchar('code_hash', { length: 64 }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+    consumedAt: timestamp('consumed_at', { withTimezone: true, mode: 'date' }),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    /** Set when the attempt ceiling is hit, so the row cannot be revived. */
+    lockedAt: timestamp('locked_at', { withTimezone: true, mode: 'date' }),
+    requestIp: varchar('request_ip', { length: 45 }),
+    userAgent: text('user_agent'),
+    deliveryStatus: varchar('delivery_status', { length: 24 }).notNull().default('pending'),
+    deliveryProvider: varchar('delivery_provider', { length: 40 }),
+    providerMessageId: varchar('provider_message_id', { length: 128 }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // Cooldown and "latest active challenge" lookups.
+    index('otp_challenges_phone_created_idx').on(t.phoneE164, t.createdAt),
+    // Only rows that can still be verified — keeps the hot path index small.
+    index('otp_challenges_active_idx')
+      .on(t.phoneE164, t.expiresAt)
+      .where(sql`${t.consumedAt} IS NULL AND ${t.lockedAt} IS NULL`),
+    index('otp_challenges_expiry_idx').on(t.expiresAt),
+    check('otp_challenges_attempts_bounded', sql`${t.attempts} <= ${t.maxAttempts}`),
+  ]
+);
+
+export const authEventTypeEnum = pgEnum('auth_event_type', [
+  'otp_requested',
+  'otp_send_failed',
+  'otp_verified',
+  'otp_rejected',
+  'otp_rate_limited',
+  'account_created',
+  'session_created',
+  'session_revoked',
+  'role_granted',
+  'role_revoked',
+]);
+
+/**
+ * Authentication audit trail. Append-only.
+ *
+ * Separate from `audit_logs` (which records privileged business actions)
+ * because this stream has a different retention policy, a different access
+ * policy, and is written on paths where there is no authenticated actor yet.
+ *
+ * The phone number is stored so that an operator can investigate an attack on
+ * a specific number; the OTP never is.
+ */
+export const authEvents = pgTable(
+  'auth_events',
+  {
+    id: primaryId(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    phoneE164: varchar('phone_e164', { length: 16 }),
+    eventType: authEventTypeEnum('event_type').notNull(),
+    success: boolean('success').notNull(),
+    reason: varchar('reason', { length: 120 }),
+    ip: varchar('ip', { length: 45 }),
+    userAgent: text('user_agent'),
+    correlationId: varchar('correlation_id', { length: 64 }),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('auth_events_user_idx').on(t.userId, t.createdAt),
+    index('auth_events_phone_idx').on(t.phoneE164, t.createdAt),
+    index('auth_events_type_idx').on(t.eventType, t.createdAt),
   ]
 );
 
@@ -206,9 +351,14 @@ export const addresses = pgTable(
 
 export const usersRelations = relations(users, ({ one, many }) => ({
   profile: one(userProfiles, { fields: [users.id], references: [userProfiles.userId] }),
+  phones: many(phoneIdentities),
   sessions: many(sessions),
   roles: many(userRoles),
   addresses: many(addresses),
+}));
+
+export const phoneIdentitiesRelations = relations(phoneIdentities, ({ one }) => ({
+  user: one(users, { fields: [phoneIdentities.userId], references: [users.id] }),
 }));
 
 export const sessionsRelations = relations(sessions, ({ one }) => ({

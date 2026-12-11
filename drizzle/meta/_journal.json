@@ -8,6 +8,13 @@
       "when": 1796963267278,
       "tag": "0000_initial_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796967241061,
+      "tag": "0001_phone_otp_authentication",
+      "breakpoints": true
     }
   ]
 }

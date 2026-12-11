@@ -46,10 +46,26 @@ const TABLES = [
   'background_jobs',
   'audit_logs',
   'sessions',
+  'auth_events',
+  'otp_challenges',
+  'phone_identities',
   'user_roles',
   'user_profiles',
   'users',
 ];
+
+/** Roles must exist for account provisioning to grant `customer`. */
+export async function ensureRoles() {
+  const d = db();
+  const { roles } = await import('@/core/db/schema');
+  const { ROLES } = await import('@/core/security/rbac');
+  await d
+    .insert(roles)
+    .values(
+      Object.values(ROLES).map((key) => ({ key, name: key, isSystem: true }))
+    )
+    .onConflictDoNothing({ target: roles.key });
+}
 
 export async function resetDatabase() {
   await db().execute(sql.raw(`TRUNCATE TABLE ${TABLES.join(', ')} RESTART IDENTITY CASCADE`));

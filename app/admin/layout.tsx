@@ -37,7 +37,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   }
 
   return (
-    <AdminShell email={principal.email} roles={principal.roles}>
+    <AdminShell identity={principal.phoneE164 ?? principal.email ?? 'signed in'} roles={principal.roles}>
       {children}
     </AdminShell>
   );

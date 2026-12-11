@@ -6,7 +6,7 @@
  * write is an upsert keyed on a natural unique column.
  */
 import '@/core/config/load-env';
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { getDb, closeDb } from '@/core/db/client';
 import {
   permissions,
@@ -18,10 +18,16 @@ import {
   warehouses,
 } from '@/core/db/schema';
 import { PERMISSIONS, ROLES, ROLE_PERMISSIONS } from '@/core/security/rbac';
-import { hashPassword } from '@/core/security/password';
+import { normalisePhone } from '@/core/security/phone';
+import { phoneIdentities } from '@/core/db/schema';
 
-const DEV_ADMIN_EMAIL = 'admin@atlasandoak.com';
-const DEV_ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD ?? 'admin123';
+/**
+ * The development administrator is identified by a phone number, like every
+ * other account. No password is seeded because no password exists anywhere in
+ * this system. Signing in means requesting an OTP for this number — the
+ * console SMS adapter prints the code to the server log.
+ */
+const DEV_ADMIN_PHONE = process.env.SEED_ADMIN_PHONE ?? '+919876543210';
 
 async function main() {
   const db = getDb();
@@ -70,51 +76,47 @@ async function main() {
   console.log(`[seed] ${permissionKeys.length} permissions, ${roleKeys.length} roles, ${grants} grants`);
 
   /* ---------- development administrator ---------- */
-  // Mirrors the credentials the existing demo admin UI documents, so that the
-  // legacy screens keep working once they move behind real authentication.
-  // The uniqueness guarantee is a functional index on lower(email), which
-  // ON CONFLICT cannot target by column, so the upsert is done explicitly.
-  const passwordHash = await hashPassword(DEV_ADMIN_PASSWORD);
-  const [existing] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(sql`lower(${users.email}) = lower(${DEV_ADMIN_EMAIL})`)
+  const phone = normalisePhone(DEV_ADMIN_PHONE);
+
+  const [existingIdentity] = await db
+    .select({ userId: phoneIdentities.userId })
+    .from(phoneIdentities)
+    .where(eq(phoneIdentities.phoneE164, phone.e164))
     .limit(1);
 
-  let admin: { id: string } | undefined;
-  if (existing) {
-    await db
-      .update(users)
-      .set({ passwordHash, status: 'active', emailVerifiedAt: new Date() })
-      .where(eq(users.id, existing.id));
-    admin = existing;
+  let adminId: string;
+  if (existingIdentity) {
+    adminId = existingIdentity.userId;
+    await db.update(users).set({ status: 'active' }).where(eq(users.id, adminId));
   } else {
-    [admin] = await db
+    const [created] = await db
       .insert(users)
-      .values({
-        email: DEV_ADMIN_EMAIL,
-        passwordHash,
-        status: 'active',
-        emailVerifiedAt: new Date(),
-      })
+      .values({ status: 'active' })
       .returning({ id: users.id });
+    adminId = created.id;
+
+    await db.insert(phoneIdentities).values({
+      userId: adminId,
+      phoneE164: phone.e164,
+      countryCode: phone.countryCode,
+      verifiedAt: new Date(),
+      isPrimary: true,
+    });
   }
 
-  if (admin) {
+  await db
+    .insert(userProfiles)
+    .values({ userId: adminId, firstName: 'Atlas', lastName: 'Admin' })
+    .onConflictDoNothing();
+
+  const superAdminRole = roleByKey.get(ROLES.SUPER_ADMIN);
+  if (superAdminRole) {
     await db
-      .insert(userProfiles)
-      .values({ userId: admin.id, firstName: 'Atlas', lastName: 'Admin' })
+      .insert(userRoles)
+      .values({ userId: adminId, roleId: superAdminRole })
       .onConflictDoNothing();
-
-    const superAdminRole = roleByKey.get(ROLES.SUPER_ADMIN);
-    if (superAdminRole) {
-      await db
-        .insert(userRoles)
-        .values({ userId: admin.id, roleId: superAdminRole })
-        .onConflictDoNothing();
-    }
-    console.log(`[seed] admin ready: ${DEV_ADMIN_EMAIL}`);
   }
+  console.log(`[seed] admin ready: ${phone.e164} (sign in with an OTP)`);
 
   /* ---------- default warehouse ---------- */
   await db
