@@ -2,137 +2,202 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  color-scheme: light;
-}
+/*
+  ATLASCO storefront.
 
-html {
-  background: #faf8f4;
-  color: #15140f;
-  -webkit-font-smoothing: antialiased;
-}
+  A single-theme design: the store is black, deliberately, on any host. There
+  is no light mode to fall back to, so every colour is painted explicitly
+  rather than inherited.
+*/
 
-body {
-  overflow-x: hidden;
-}
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
 
-::selection {
-  background: rgba(31, 70, 52, 0.18);
-}
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
 
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: #f1ede5; }
-::-webkit-scrollbar-thumb { background: #d6cfc1; border-radius: 99px; }
-::-webkit-scrollbar-thumb:hover { background: #bdb4a2; }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
+  body {
+    @apply bg-base text-ink antialiased;
+    font-feature-settings: 'kern' 1;
+  }
+
+  /* Headings are structural, so they are condensed, heavy and uppercase by
+     default. Anything that should read as prose opts out with `font-sans`. */
+  h1,
+  h2,
+  h3 {
+    @apply font-display font-bold uppercase;
+    text-wrap: balance;
+  }
+
+  ::selection {
+    @apply bg-red text-white;
+  }
+
+  /* One focus treatment everywhere. Red would collide with price meaning, so
+     focus is white — it is about where you are, not what it costs. */
+  :focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  /* Dark scrollbar so the chrome does not flash white against the page. */
+  * {
+    scrollbar-color: #3d3d3d #0b0b0b;
+  }
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-track {
+    background: #0b0b0b;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: #2e2e2e;
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: #3d3d3d;
+  }
+
+  input,
+  textarea,
+  select {
+    @apply bg-transparent;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    @apply text-ink-faint;
+  }
+}
 
 @layer components {
-  .shell { @apply mx-auto w-full max-w-[1320px] px-4 sm:px-6 lg:px-8; }
+  /* The page gutter. Full-bleed with a generous inset, matching the reference
+     — content runs to the edges of wide screens rather than sitting in a
+     centred column. */
+  .shell {
+    @apply mx-auto w-full max-w-shell px-4 sm:px-8 lg:px-14;
+  }
 
-  .eyebrow { @apply text-[11px] font-medium uppercase tracking-wide2 text-ink-muted; }
+  /* Section eyebrow: small, tracked, uppercase. Often paired with a red dot. */
+  .eyebrow {
+    @apply font-sans text-[11px] font-medium uppercase tracking-label text-ink-dim;
+  }
+
+  .eyebrow-red {
+    @apply font-sans text-[11px] font-semibold uppercase tracking-label text-red;
+  }
+
+  /* Centred section title, the home page's recurring rhythm. */
+  .section-title {
+    @apply text-center font-display text-d-sm font-bold uppercase text-ink-bright sm:text-d-md;
+  }
+
+  /* --- Buttons ------------------------------------------------------- */
 
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-[13px]
-      font-medium transition-all duration-300 ease-silk disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-full font-display text-[15px]
+           font-bold uppercase tracking-[0.02em] transition duration-200 ease-silk
+           disabled:cursor-not-allowed disabled:opacity-40;
   }
-  .btn-primary { @apply btn bg-ink text-paper hover:bg-forest; }
-  .btn-secondary { @apply btn border border-line-strong bg-surface text-ink hover:border-ink hover:bg-ink hover:text-paper; }
-  .btn-ghost { @apply btn text-ink hover:bg-ink/5; }
-  .btn-sm { @apply px-4 py-2 text-[12px]; }
+
+  /* The default call to action: white pill on black. */
+  .btn-primary {
+    @apply btn bg-white px-7 py-3 text-black hover:bg-ink hover:text-black;
+  }
+
+  /* Reserved for commitment — add to cart, place order. */
+  .btn-red {
+    @apply btn bg-red px-7 py-3 text-white hover:bg-red-glow;
+  }
+
+  .btn-ghost {
+    @apply btn border border-line-bright px-7 py-3 text-ink-bright hover:border-white hover:bg-white hover:text-black;
+  }
+
+  .btn-sm {
+    @apply px-5 py-2 text-[13px];
+  }
+
+  /* Alias kept for the admin screens, which were written against the
+     previous design system and are out of scope for this rebuild. */
+  .btn-secondary {
+    @apply btn-ghost;
+  }
+
+  /* --- Surfaces ------------------------------------------------------ */
+
+  .card {
+    @apply border border-line bg-surface;
+  }
+
+  /* Red flag used for discounts and offer markers. Square, not rounded — it
+     should read as a stamp, not a pill. */
+  .flag {
+    @apply inline-flex items-center bg-red px-2 py-1 font-display text-[12px] font-bold
+           uppercase leading-none tracking-wide text-white;
+  }
+
+  .flag-light {
+    @apply inline-flex items-center bg-white px-2 py-1 font-display text-[12px] font-bold
+           uppercase leading-none tracking-wide text-black;
+  }
+
+  /* Outlined chip carrying a bundle/offer line on a product card. */
+  .offer-chip {
+    @apply inline-flex items-center gap-1.5 border border-line-bright px-2.5 py-1
+           font-sans text-[11.5px] font-medium text-ink;
+  }
 
   .field {
-    @apply w-full rounded-xl border border-line bg-surface px-4 py-3 text-[14px] text-ink
-      outline-none transition-colors placeholder:text-ink-muted/60 focus:border-forest;
+    @apply w-full border border-line bg-surface-2 px-4 py-3 font-sans text-[14px] text-ink
+           outline-none transition placeholder:text-ink-faint focus:border-line-bright;
   }
-  .label { @apply mb-1.5 block text-[12px] font-medium text-ink-soft; }
 
-  .card { @apply rounded-2xl border border-line bg-surface shadow-card; }
-
-  .chip {
-    @apply inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5
-      text-[12px] text-ink-soft transition-colors hover:border-ink;
+  .label {
+    @apply mb-1.5 block font-sans text-[11px] font-medium uppercase tracking-label text-ink-dim;
   }
-  .chip-active { @apply border-ink bg-ink text-paper hover:border-ink; }
 
-  .link-underline {
-    @apply relative after:absolute after:-bottom-0.5 after:left-0 after:h-px after:w-0
-      after:bg-current after:transition-all after:duration-300 hover:after:w-full;
+  /* Hairline divider that reaches the full bleed. */
+  .rule {
+    @apply border-t border-line;
   }
 }
 
 @layer utilities {
-  .no-scrollbar::-webkit-scrollbar { display: none; }
-  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-  .text-balance { text-wrap: balance; }
-}
-
-
-/* ------------------------------------------------------------------ *
- *  Ambient hero motion.
- *
- *  These loops live in CSS rather than JS on purpose: they sit inside an
- *  <AnimatePresence initial={false}> subtree, which suppresses mount
- *  animations for every descendant, so a JS keyframe loop there never
- *  starts. CSS also keeps them off the main thread entirely, and the
- *  reduced-motion block at the end of this file disables them for free.
- * ------------------------------------------------------------------ */
-
-@keyframes silk-drift {
-  0%,
-  100% {
-    transform: rotate(var(--silk-r0, 0deg)) translate3d(0, 0, 0) scale(1);
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
-  50% {
-    transform: rotate(var(--silk-r1, 0deg))
-      translate3d(var(--silk-dx, 0px), var(--silk-dy, 0px), 0)
-      scale(var(--silk-ds, 1));
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
   }
-}
 
-@keyframes product-float {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) rotate(0deg);
+  /* Product imagery is shot tall; this is the one ratio the grid uses. */
+  .ratio-product {
+    aspect-ratio: 3 / 4;
   }
-  50% {
-    transform: translate3d(0, var(--float-y, -10px), 0) rotate(var(--float-r, 0deg));
-  }
-}
 
-@keyframes model-breath {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(0, -8px, 0) scale(1.012);
-  }
-}
-
-.ambient-silk,
-.ambient-float,
-.ambient-breath {
-  animation-duration: var(--dur, 16s);
-  animation-delay: var(--delay, 0s);
-  animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
-  animation-iteration-count: infinite;
-  will-change: transform;
-}
-
-.ambient-silk {
-  animation-name: silk-drift;
-}
-.ambient-float {
-  animation-name: product-float;
-}
-.ambient-breath {
-  animation-name: model-breath;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: .001ms !important;
-    animation-iteration-count: 1 !important;
-    animation-delay: 0ms !important;
-    transition-duration: .001ms !important;
+  .text-stroke {
+    -webkit-text-stroke: 1px rgba(255, 255, 255, 0.22);
+    color: transparent;
   }
 }

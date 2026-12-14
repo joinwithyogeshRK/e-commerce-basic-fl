@@ -3,6 +3,7 @@ import AdminShell from '@/components/admin/AdminShell';
 import AdminSignIn from '@/components/admin/AdminSignIn';
 import { getPrincipal, isDatabaseConfigured } from '@/core/security/guards';
 import { PERMISSIONS } from '@/core/security/rbac';
+import { verifyRbacIntegrityOnce } from '@/core/security/rbac-sync';
 
 /**
  * Admin authorisation boundary — a Server Component.
@@ -21,6 +22,10 @@ export const dynamic = 'force-dynamic';
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   if (!isDatabaseConfigured()) return <DatabaseNotConfigured />;
 
+  // Once per server process: reports any divergence between the code-defined
+  // role permissions and the grants this database actually holds.
+  verifyRbacIntegrityOnce();
+
   const principal = await getPrincipal();
   if (!principal) return <AdminSignIn />;
 
@@ -28,7 +33,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   // the specific permission they need.
   const adminSurface = [
     PERMISSIONS.ORDER_READ_ANY,
-    PERMISSIONS.PRODUCT_WRITE_ANY,
+    PERMISSIONS.PRODUCT_WRITE,
     PERMISSIONS.USER_READ_ANY,
     PERMISSIONS.REPORT_READ,
   ];

@@ -10,5 +10,11 @@
  */
 import { config } from 'dotenv';
 
+// dotenv never overwrites an already-set variable, so the first file to
+// define a key wins. `.env.test` must therefore load first under test, or
+// `.env.local` would silently point a test run at the development database.
+if (process.env.APP_ENV === 'test' || process.env.NODE_ENV === 'test') {
+  config({ path: '.env.test' });
+}
 config({ path: '.env.local' });
 config({ path: '.env' });

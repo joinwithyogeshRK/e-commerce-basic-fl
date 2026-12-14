@@ -10,6 +10,8 @@ import { purgeExpiredIdempotencyRecords } from '../http/idempotency';
 import { purgeExpiredOtpChallenges } from '@/modules/identity/otp-service';
 import { expireUnreportedDeliveries } from '@/modules/identity/sms-delivery-service';
 import { reconcileInventoryBalances } from '@/modules/inventory/reconciliation';
+import { purgeExpiredGuestCarts } from '@/modules/cart/cleanup-service';
+import { expireUnpaidOrders } from '@/modules/orders/order-service';
 
 /** Handler registry. A job type with no handler fails loudly rather than silently. */
 const handlers: { [K in JobType]?: JobHandler<K> } = {
@@ -46,6 +48,18 @@ const handlers: { [K in JobType]?: JobHandler<K> } = {
     // stops overstating how many messages actually landed.
     const retired = await expireUnreportedDeliveries(payload.windowMinutes * 60_000);
     return { summary: { retired } };
+  },
+  [JOB_TYPES.EXPIRE_UNPAID_ORDERS]: async (payload) => {
+    // Releases stock held by orders whose payment window lapsed, and cancels
+    // them so a customer is never shown an order that cannot ship.
+    const summary = await expireUnpaidOrders(payload.batchSize);
+    return { summary };
+  },
+  [JOB_TYPES.PURGE_GUEST_CARTS]: async (payload) => {
+    // Guest carts and wishlists past their recorded expiry. Never touches a
+    // row owned by a signed-in customer.
+    const summary = await purgeExpiredGuestCarts(payload.batchSize);
+    return { summary };
   },
   [JOB_TYPES.RECONCILE_INVENTORY]: async (payload) => {
     const drift = await reconcileInventoryBalances(payload.variantId);

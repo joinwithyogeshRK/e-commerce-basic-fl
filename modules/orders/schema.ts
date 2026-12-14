@@ -15,7 +15,6 @@ import {
 import { createdAt, money, primaryId, timestamps } from '@/core/db/types';
 import { productVariants } from '@/modules/catalog/schema';
 import { users } from '@/modules/identity/schema';
-import { sellers } from '@/modules/sellers/schema';
 
 export const orderStatusEnum = pgEnum('order_status', [
   'pending',
@@ -51,7 +50,17 @@ export const orders = pgTable(
     id: primaryId(),
     orderNumber: varchar('order_number', { length: 32 }).notNull(),
     userId: uuid('user_id').references(() => users.id, { onDelete: 'restrict' }),
-    email: varchar('email', { length: 320 }).notNull(),
+    /**
+     * Contact details, snapshotted.
+     *
+     * `email` was NOT NULL, which is wrong for a business whose only
+     * authentication factor is a phone number: most customers have no email
+     * on file, and requiring one would have meant inventing a placeholder.
+     * Phone is the primary contact; email is optional and will be used by the
+     * future transactional-email phase when a customer supplies one.
+     */
+    email: varchar('email', { length: 320 }),
+    phone: varchar('phone', { length: 32 }),
     status: orderStatusEnum('status').notNull().default('pending'),
     paymentStatus: paymentStatusEnum('payment_status').notNull().default('unpaid'),
     currency: varchar('currency', { length: 3 }).notNull().default('INR'),
@@ -68,6 +77,17 @@ export const orders = pgTable(
 
     /** Correlates the order with the reservations that guaranteed its stock. */
     reservationGroupId: uuid('reservation_group_id'),
+    /**
+     * When the stock held for an unpaid order is released.
+     *
+     * Mirrors the reservation's own expiry so the expiry job can find orders
+     * to cancel without joining reservations, and so the deadline is visible
+     * on the order a customer is looking at.
+     */
+    reservationExpiresAt: timestamp('reservation_expires_at', {
+      withTimezone: true,
+      mode: 'date',
+    }),
     placedAt: timestamp('placed_at', { withTimezone: true, mode: 'date' }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true, mode: 'date' }),
     version: integer('version').notNull().default(1),
@@ -78,14 +98,20 @@ export const orders = pgTable(
     index('orders_user_created_idx').on(t.userId, t.createdAt),
     index('orders_status_idx').on(t.status),
     index('orders_reservation_group_idx').on(t.reservationGroupId),
+    // Drives the expiry sweep: only unpaid orders still holding stock.
+    index('orders_awaiting_payment_idx')
+      .on(t.reservationExpiresAt)
+      .where(sql`${t.status} = 'pending' AND ${t.reservationExpiresAt} IS NOT NULL`),
     check('orders_totals_non_negative', sql`${t.grandTotal} >= 0 AND ${t.subtotal} >= 0`),
   ]
 );
 
 /**
- * Line items carry `sellerId` so a marketplace order spanning several sellers
- * can be split into per-seller fulfilment without re-deriving ownership, and
- * so a seller query can filter lines without reading other sellers' rows.
+ * Order line items.
+ *
+ * Single brand, so a line has no seller: Atlas & Oak fulfils every order.
+ * Snapshots of title/sku/price are kept because the catalogue may be edited
+ * or archived after purchase and an invoice must not change with it.
  */
 export const orderItems = pgTable(
   'order_items',
@@ -94,9 +120,6 @@ export const orderItems = pgTable(
     orderId: uuid('order_id')
       .notNull()
       .references(() => orders.id, { onDelete: 'restrict' }),
-    sellerId: uuid('seller_id')
-      .notNull()
-      .references(() => sellers.id, { onDelete: 'restrict' }),
     variantId: uuid('variant_id')
       .notNull()
       .references(() => productVariants.id, { onDelete: 'restrict' }),
@@ -107,18 +130,25 @@ export const orderItems = pgTable(
     sku: varchar('sku', { length: 80 }).notNull(),
     imageUrl: text('image_url'),
 
+    /**
+     * The exact option tuple purchased, e.g. `{size: 'M', color: 'Ink'}`.
+     *
+     * Snapshotted because a variant's options can be edited afterwards, and
+     * an invoice must say what was actually bought. `variantTitle` alone is a
+     * display string and does not survive a rename.
+     */
+    variantOptions: jsonb('variant_options').$type<Record<string, string>>().notNull().default({}),
+
     quantity: integer('quantity').notNull(),
     unitPrice: money('unit_price').notNull(),
     lineSubtotal: money('line_subtotal').notNull(),
     lineDiscount: money('line_discount').notNull(),
     lineTax: money('line_tax').notNull(),
     lineTotal: money('line_total').notNull(),
-    commissionBps: integer('commission_bps').notNull().default(0),
     createdAt: createdAt(),
   },
   (t) => [
     index('order_items_order_idx').on(t.orderId),
-    index('order_items_seller_idx').on(t.sellerId, t.createdAt),
     index('order_items_variant_idx').on(t.variantId),
     check('order_items_quantity_positive', sql`${t.quantity} > 0`),
   ]
@@ -156,9 +186,6 @@ export const shipments = pgTable(
     orderId: uuid('order_id')
       .notNull()
       .references(() => orders.id, { onDelete: 'restrict' }),
-    sellerId: uuid('seller_id')
-      .notNull()
-      .references(() => sellers.id, { onDelete: 'restrict' }),
     status: shipmentStatusEnum('status').notNull().default('pending'),
     carrier: varchar('carrier', { length: 120 }),
     trackingNumber: varchar('tracking_number', { length: 128 }),
@@ -168,7 +195,7 @@ export const shipments = pgTable(
   },
   (t) => [
     index('shipments_order_idx').on(t.orderId),
-    index('shipments_seller_idx').on(t.sellerId, t.status),
+    index('shipments_status_idx').on(t.status),
   ]
 );
 
@@ -210,9 +237,6 @@ export const returns = pgTable(
       .notNull()
       .references(() => orders.id, { onDelete: 'restrict' }),
     userId: uuid('user_id').references(() => users.id, { onDelete: 'restrict' }),
-    sellerId: uuid('seller_id')
-      .notNull()
-      .references(() => sellers.id, { onDelete: 'restrict' }),
     status: returnStatusEnum('status').notNull().default('requested'),
     reason: text('reason'),
     refundTotal: money('refund_total'),
@@ -221,7 +245,7 @@ export const returns = pgTable(
   (t) => [
     uniqueIndex('returns_number_uq').on(t.returnNumber),
     index('returns_order_idx').on(t.orderId),
-    index('returns_seller_idx').on(t.sellerId, t.status),
+    index('returns_status_idx').on(t.status),
   ]
 );
 
@@ -254,7 +278,6 @@ export const ordersRelations = relations(orders, ({ one, many }) => ({
 
 export const orderItemsRelations = relations(orderItems, ({ one }) => ({
   order: one(orders, { fields: [orderItems.orderId], references: [orders.id] }),
-  seller: one(sellers, { fields: [orderItems.sellerId], references: [sellers.id] }),
   variant: one(productVariants, {
     fields: [orderItems.variantId],
     references: [productVariants.id],

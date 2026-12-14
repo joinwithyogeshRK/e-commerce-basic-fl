@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
-import { getDb } from '../db/client';
+import { getDb, type Tx } from '../db/client';
 import { idempotencyRecords } from '../db/schema';
 import { AppError } from '../errors/app-error';
 import { log } from '../observability/context';
@@ -180,4 +180,103 @@ export async function purgeExpiredIdempotencyRecords(limit = 500): Promise<numbe
     )
     .returning({ id: idempotencyRecords.id });
   return rows.length;
+}
+
+/* ------------------------------------------------------------------ *
+ *  Transactional variant
+ * ------------------------------------------------------------------ */
+
+/**
+ * Idempotency recorded INSIDE the caller's transaction.
+ *
+ * `withIdempotency` above is lease-based: it inserts a lease, runs the
+ * command, then marks the record complete — three separate transactions.
+ * That is the right shape for a long command with external side effects (a
+ * payment call), where the lease must outlive any single transaction.
+ *
+ * It has one gap that matters for a short, purely-database command: if the
+ * command commits but the "completed" update does not land, the record stays
+ * `in_progress`, and once the lease ages out a retry RE-EXECUTES. For an
+ * order that is caught by other means; for a cart add it would silently
+ * double a quantity.
+ *
+ * This variant closes that gap by writing the record and the business change
+ * in ONE transaction. Either both commit or neither does.
+ *
+ * Concurrency is handled by Postgres, not by us: with `ON CONFLICT DO
+ * NOTHING`, a second transaction inserting the same (scope, key) BLOCKS until
+ * the first commits or aborts. If it committed, the second inserts nothing
+ * and replays its stored response. If it aborted, the second inserts and
+ * proceeds. No lease timeout, no polling, no double execution.
+ *
+ * Same table and same semantics as the lease version — deliberately not a
+ * second idempotency system.
+ */
+export async function withTransactionalIdempotency<T>(
+  params: { scope: string; key: string; userId?: string | null; payload: unknown },
+  tx: Tx,
+  execute: () => Promise<T>
+): Promise<IdempotentOutcome<T>> {
+  const fp = fingerprint(params.payload);
+  const now = new Date();
+
+  const inserted = await tx
+    .insert(idempotencyRecords)
+    .values({
+      scope: params.scope,
+      key: params.key,
+      userId: params.userId ?? null,
+      requestFingerprint: fp,
+      status: 'in_progress',
+      lockedAt: now,
+      expiresAt: new Date(now.getTime() + RECORD_TTL_MS),
+    })
+    .onConflictDoNothing({ target: [idempotencyRecords.scope, idempotencyRecords.key] })
+    .returning({ id: idempotencyRecords.id });
+
+  if (inserted.length === 0) {
+    // Reached only after any concurrent inserter has committed.
+    const [existing] = await tx
+      .select()
+      .from(idempotencyRecords)
+      .where(
+        and(eq(idempotencyRecords.scope, params.scope), eq(idempotencyRecords.key, params.key))
+      )
+      .limit(1);
+
+    if (!existing) throw AppError.internal('Idempotency record vanished mid-flight');
+
+    if (existing.requestFingerprint !== fp) {
+      throw new AppError(
+        'IDEMPOTENCY_KEY_REUSED',
+        'This idempotency key was already used with a different request.'
+      );
+    }
+
+    if (existing.status === 'completed') {
+      log().info('idempotency.replayed', { scope: params.scope });
+      return { status: 'replayed', value: existing.responseBody as T };
+    }
+
+    // A record stuck at `in_progress` cannot exist here under this scheme —
+    // the row and the work commit together — so it means a crashed process
+    // left a lease-version record behind. Refuse rather than guess.
+    throw AppError.conflict('An identical request is already being processed. Retry in a moment.');
+  }
+
+  const value = await execute();
+
+  await tx
+    .update(idempotencyRecords)
+    .set({
+      status: 'completed',
+      responseBody: value as never,
+      responseStatus: 200,
+      completedAt: new Date(),
+    })
+    .where(
+      and(eq(idempotencyRecords.scope, params.scope), eq(idempotencyRecords.key, params.key))
+    );
+
+  return { status: 'executed', value };
 }

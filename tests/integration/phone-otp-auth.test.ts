@@ -286,8 +286,7 @@ describe('phone + OTP authentication', () => {
     // A customer cannot hold any administrative or seller permission, so there
     // is no path by which they could grant themselves one.
     expect(principal?.permissions.has('admin:user.write_any')).toBe(false);
-    expect(principal?.permissions.has('catalog:product.write_own')).toBe(false);
-    expect(principal?.sellerIds).toEqual([]);
+    expect(principal?.permissions.has('catalog:product.write')).toBe(false);
   });
 
   /* ---------------- delivery independence ---------------- */

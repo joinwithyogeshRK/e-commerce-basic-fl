@@ -3,106 +3,211 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { useState } from 'react';
-import { motion } from 'framer-motion';
-import { Heart } from 'lucide-react';
-import type { Product } from '@/lib/types';
-import { money } from '@/lib/format';
-import { useCart, useMisc } from '@/lib/store';
+import { Plus, X } from 'lucide-react';
+import { api } from '@/lib/api';
+import { discountPercent, money, priceRange } from '@/lib/format';
+import { useCart } from '@/components/cart/CartProvider';
+import { features } from '@/lib/site';
+import Stars from '@/components/shop/Stars';
 
-export default function ProductCard({ product, index = 0 }: { product: Product; index?: number }) {
-  const [colorIdx, setColorIdx] = useState(0);
-  const { add } = useCart();
-  const { toggleWish, isWished, toast } = useMisc();
-  const wished = isWished(product.id);
-  const active = product.colors[colorIdx] ?? product.colors[0];
-  const onSale = Boolean(product.compareAt && product.compareAt > product.price);
+/** The listing shape the catalogue returns. Mirrors `ProductCard` in
+ *  `modules/catalog/repository.ts` — the DB row, not a view model. */
+export type ProductCardData = {
+  id: string;
+  slug: string;
+  title: string;
+  shortDescription: string | null;
+  productType: string;
+  minPrice: number | string | null;
+  maxPrice: number | string | null;
+  compareAtPrice: number | string | null;
+  currency: string;
+  onSale: boolean;
+  primaryImageUrl: string | null;
+  primaryImageAlt: string | null;
+  rating?: { average: number; count: number } | null;
+};
+
+type Variant = {
+  id: string;
+  title: string;
+  sku: string;
+  price: string;
+  isActive: boolean;
+  options: Record<string, string>;
+};
+
+/**
+ * Catalogue prices are integer minor units (`core/money.ts`), so every one of
+ * them is divided exactly once, here, at the point of display. Keeping the
+ * conversion in a single named helper is what stops a card rendering ₹16,500
+ * for a ₹165 jumper.
+ */
+const major = (v: number | string | null): number | null =>
+  v === null || v === '' ? null : Number(v) / 100;
+
+export default function ProductCard({
+  product,
+  priority = false,
+}: {
+  product: ProductCardData;
+  priority?: boolean;
+}) {
+  const [quickAdd, setQuickAdd] = useState(false);
+  const [variants, setVariants] = useState<Variant[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const { add, busy } = useCart();
+
+  const min = major(product.minPrice);
+  const max = major(product.maxPrice);
+  const compareAt = major(product.compareAtPrice);
+  const off = min !== null ? discountPercent(min, compareAt) : null;
+
+  /**
+   * Quick-add needs a variant id, and the listing payload carries none —
+   * deliberately, so the grid stays small. One request on intent is cheaper
+   * than shipping every variant of every card on every listing.
+   */
+  async function openQuickAdd(e: React.MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    setQuickAdd(true);
+    if (variants) return;
+    setLoading(true);
+    try {
+      const data = await api.get<{ product: { variants: Variant[] } }>(
+        `/catalog/products/${product.slug}`
+      );
+      setVariants(data.product.variants.filter((v) => v.isActive));
+    } catch {
+      setVariants([]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function addVariant(v: Variant) {
+    const ok = await add(v.id, 1, product.title);
+    if (ok) setQuickAdd(false);
+  }
+
+  /** A variant's human label: its option values, or its own title. */
+  const labelOf = (v: Variant) => Object.values(v.options)[0] ?? v.title ?? v.sku;
 
   return (
-    <motion.article
-      initial={{ opacity: 0, y: 18 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: '-40px' }}
-      transition={{ duration: 0.5, delay: Math.min(index, 7) * 0.04, ease: [0.16, 1, 0.3, 1] }}
-      className="group"
-    >
-      <div className="relative overflow-hidden rounded-2xl border border-line bg-surface">
-        <Link href={`/product/${product.slug}`} className="block">
-          <div className="relative aspect-[4/5]">
-            {active && (
+    <article className="group relative">
+      <div className="relative overflow-hidden bg-surface-2">
+        <Link href={`/product/${product.slug}`} className="block" tabIndex={-1} aria-hidden>
+          <div className="ratio-product relative">
+            {product.primaryImageUrl ? (
               <Image
-                src={active.image}
-                alt={`${product.name} in ${active.name}`}
+                src={product.primaryImageUrl}
+                alt={product.primaryImageAlt || product.title}
                 fill
-                loading={index < 4 ? 'eager' : 'lazy'}
-                sizes="(max-width:640px) 50vw, (max-width:1024px) 33vw, 25vw"
-                className="object-contain p-5 transition-transform duration-700 ease-silk group-hover:scale-[1.05]"
+                priority={priority}
+                sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+                className="object-cover transition-transform duration-700 ease-silk group-hover:scale-[1.04]"
               />
+            ) : (
+              <div className="flex h-full items-center justify-center">
+                <span className="font-display text-[13px] uppercase tracking-label text-ink-faint">
+                  No image
+                </span>
+              </div>
             )}
           </div>
         </Link>
 
-        {(product.badge || onSale) && (
-          <span
-            className={`absolute left-3 top-3 rounded-full px-2.5 py-1 text-[10px] font-medium uppercase tracking-wide2 ${
-              onSale ? 'bg-sale text-white' : 'bg-ink text-paper'
-            }`}
-          >
-            {onSale ? `−${Math.round(((product.compareAt! - product.price) / product.compareAt!) * 100)}%` : product.badge}
-          </span>
-        )}
+        {off !== null && <span className="flag absolute left-0 top-0">{off}% off</span>}
 
+        {/* Quick add. Sits over the image corner so the grid stays dense. */}
         <button
-          aria-label={wished ? 'Remove from wishlist' : 'Save to wishlist'}
-          onClick={() => {
-            toggleWish(product.id);
-            toast(wished ? 'Removed from wishlist' : 'Saved to wishlist');
-          }}
-          className="absolute right-2.5 top-2.5 rounded-full bg-paper/80 p-2 text-ink-muted backdrop-blur transition-colors hover:text-ink"
+          type="button"
+          onClick={openQuickAdd}
+          aria-label={`Add ${product.title} to bag`}
+          className="absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-white text-black opacity-0 shadow-pop transition-all duration-300 ease-silk hover:bg-red hover:text-white focus-visible:opacity-100 group-hover:opacity-100 max-lg:opacity-100"
         >
-          <Heart size={15} className={wished ? 'fill-clay text-clay' : ''} />
+          <Plus size={18} strokeWidth={2.5} />
         </button>
 
-        <div className="absolute inset-x-3 bottom-3 translate-y-2 opacity-0 transition-all duration-300 ease-silk group-hover:translate-y-0 group-hover:opacity-100 max-md:translate-y-0 max-md:opacity-100">
-          <button
-            onClick={() => {
-              add(product, { color: active?.name });
-              toast(`${product.name} added to bag`);
-            }}
-            className="w-full rounded-full bg-ink py-2.5 text-[12px] font-medium text-paper transition-colors hover:bg-forest"
-          >
-            Quick add
-          </button>
-        </div>
+        {/* Size sheet, revealed over the lower image on intent. */}
+        {quickAdd && (
+          <div className="absolute inset-x-0 bottom-0 border-t border-line-bright bg-black/92 p-4 backdrop-blur-sm animate-fade-up">
+            <div className="mb-2.5 flex items-center justify-between">
+              <span className="font-sans text-[11px] uppercase tracking-label text-ink-dim">
+                {loading ? 'Loading…' : variants?.length ? 'Choose' : 'Unavailable'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setQuickAdd(false)}
+                aria-label="Close"
+                className="p-0.5 text-ink-dim hover:text-ink-bright"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            {loading ? (
+              <div className="flex gap-1.5">
+                {[0, 1, 2].map((i) => (
+                  <span key={i} className="h-9 w-12 animate-pulse bg-surface-3" />
+                ))}
+              </div>
+            ) : variants && variants.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {variants.slice(0, 8).map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => addVariant(v)}
+                    className="min-w-[2.75rem] border border-line-bright px-2.5 py-2 font-display text-[13px] font-bold uppercase text-ink-bright transition-colors hover:border-white hover:bg-white hover:text-black disabled:opacity-40"
+                  >
+                    {labelOf(v)}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <Link href={`/product/${product.slug}`} className="btn-ghost btn-sm w-full">
+                View product
+              </Link>
+            )}
+          </div>
+        )}
       </div>
 
-      <div className="mt-3 flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <Link href={`/product/${product.slug}`} className="block truncate text-[14px] font-medium hover:underline">
-            {product.name}
+      <div className="pt-3">
+        <h3 className="truncate font-sans text-[13.5px] font-medium normal-case tracking-normal text-ink-bright">
+          <Link href={`/product/${product.slug}`} className="transition-colors hover:text-red">
+            {/* Stretched link: the whole card is clickable, but only this is
+                the accessible name. */}
+            <span className="absolute inset-0 z-0" aria-hidden />
+            {product.title}
           </Link>
-          <p className="mt-0.5 text-[12px] text-ink-muted">{product.subcategory}</p>
-          <p className="mt-1.5 flex items-baseline gap-2 text-[14px]">
-            <span className={onSale ? 'text-sale' : ''}>{money(product.price)}</span>
-            {onSale && <span className="text-[12px] text-ink-muted line-through">{money(product.compareAt!)}</span>}
-          </p>
+        </h3>
+
+        <div className="mt-1.5 flex items-baseline gap-2">
+          <span className="font-display text-[16px] font-bold text-ink-bright">
+            {min !== null && max !== null && max !== min
+              ? priceRange(min, max, product.currency)
+              : money(min ?? 0, product.currency)}
+          </span>
+          {off !== null && compareAt !== null && (
+            <span className="font-sans text-[12.5px] text-ink-faint line-through">
+              {money(compareAt, product.currency)}
+            </span>
+          )}
         </div>
 
-        <div className="flex shrink-0 gap-1.5 pt-1">
-          {product.colors.slice(0, 4).map((c, i) => (
-            <button
-              key={c.name}
-              aria-label={c.name}
-              title={c.name}
-              onMouseEnter={() => setColorIdx(i)}
-              onClick={() => setColorIdx(i)}
-              className={`h-3.5 w-3.5 rounded-full border transition-transform ${
-                i === colorIdx ? 'scale-110 border-ink' : 'border-line-strong'
-              }`}
-              style={{ backgroundColor: c.hex }}
-            />
-          ))}
-        </div>
+        {/* Ratings render only when the catalogue actually has them. With the
+            reviews module unbuilt the API returns null, and this stays empty
+            rather than inventing an average. */}
+        {features.reviews && product.rating && product.rating.count > 0 && (
+          <div className="mt-1.5">
+            <Stars value={product.rating.average} count={product.rating.count} />
+          </div>
+        )}
       </div>
-    </motion.article>
+    </article>
   );
 }

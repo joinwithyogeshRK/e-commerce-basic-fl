@@ -1,0 +1,306 @@
+'use client';
+
+import { useCallback, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { SlidersHorizontal, X } from 'lucide-react';
+import ProductCard, { type ProductCardData } from '@/components/shop/ProductCard';
+import type { FilterNode } from '@/modules/catalog/page-data';
+
+export type ShopViewProps = {
+  title: string;
+  eyebrow?: string;
+  description?: string | null;
+  products: ProductCardData[];
+  categories: FilterNode[];
+  collections: { slug: string; title: string; productCount: number }[];
+  total?: number;
+  /** Omitted on pages whose category/collection is fixed by the route. */
+  lockedFilter?: 'category' | 'collection';
+};
+
+const SORTS = [
+  { value: 'newest', label: 'Newest' },
+  { value: 'price_asc', label: 'Price: low to high' },
+  { value: 'price_desc', label: 'Price: high to low' },
+] as const;
+
+/**
+ * Product listing.
+ *
+ * Filter state lives in the URL, not in component state — so a filtered view
+ * is shareable, survives a reload, and lets the server do the filtering. Each
+ * control writes a search param and lets the server component re-render.
+ */
+export default function ShopView({
+  title,
+  eyebrow,
+  description,
+  products,
+  categories,
+  collections,
+  lockedFilter,
+}: ShopViewProps) {
+  const router = useRouter();
+  const params = useSearchParams();
+  const [panel, setPanel] = useState(false);
+
+  const current = useMemo(
+    () => ({
+      category: params.get('category') ?? '',
+      collection: params.get('collection') ?? '',
+      sort: params.get('sort') ?? 'newest',
+      onSale: params.get('onSale') === '1',
+    }),
+    [params]
+  );
+
+  /** Writing a filter always drops the keyset cursor: page 3 of the old
+   *  filter is meaningless under the new one. */
+  const setParam = useCallback(
+    (key: string, value: string | null) => {
+      const next = new URLSearchParams(params.toString());
+      if (value === null || value === '') next.delete(key);
+      else next.set(key, value);
+      next.delete('cursor');
+      router.push(`?${next.toString()}`, { scroll: false });
+    },
+    [params, router]
+  );
+
+  const activeCount =
+    (current.category && lockedFilter !== 'category' ? 1 : 0) +
+    (current.collection && lockedFilter !== 'collection' ? 1 : 0) +
+    (current.onSale ? 1 : 0);
+
+  const clearAll = () => {
+    const next = new URLSearchParams();
+    const sort = params.get('sort');
+    if (sort) next.set('sort', sort);
+    router.push(next.toString() ? `?${next.toString()}` : '?', { scroll: false });
+  };
+
+  const filters = (
+    <div className="space-y-8">
+      {lockedFilter !== 'category' && categories.length > 0 && (
+        <FilterGroup title="Category">
+          <FilterRow
+            label="Everything"
+            active={!current.category}
+            onClick={() => setParam('category', null)}
+          />
+          {categories.map((c) => (
+            <FilterRow
+              key={c.slug}
+              label={c.name}
+              count={c.productCount}
+              active={current.category === c.slug}
+              onClick={() => setParam('category', current.category === c.slug ? null : c.slug)}
+            />
+          ))}
+        </FilterGroup>
+      )}
+
+      {lockedFilter !== 'collection' && collections.length > 0 && (
+        <FilterGroup title="Collection">
+          <FilterRow
+            label="All collections"
+            active={!current.collection}
+            onClick={() => setParam('collection', null)}
+          />
+          {collections.map((c) => (
+            <FilterRow
+              key={c.slug}
+              label={c.title}
+              count={c.productCount}
+              active={current.collection === c.slug}
+              onClick={() =>
+                setParam('collection', current.collection === c.slug ? null : c.slug)
+              }
+            />
+          ))}
+        </FilterGroup>
+      )}
+
+      <FilterGroup title="Offers">
+        <FilterRow
+          label="On sale only"
+          active={current.onSale}
+          onClick={() => setParam('onSale', current.onSale ? null : '1')}
+        />
+      </FilterGroup>
+
+      {activeCount > 0 && (
+        <button
+          type="button"
+          onClick={clearAll}
+          className="font-display text-[13px] font-bold uppercase tracking-[0.06em] text-red hover:text-red-glow"
+        >
+          Clear all filters
+        </button>
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      <header className="border-b border-line bg-black">
+        <div className="shell py-12 lg:py-16">
+          {eyebrow && <p className="eyebrow mb-3">{eyebrow}</p>}
+          <h1 className="font-display text-d-sm font-bold uppercase text-ink-bright sm:text-d-lg">
+            {title}
+          </h1>
+          {description && (
+            <p className="mt-4 max-w-xl font-sans text-[14.5px] leading-relaxed text-ink-dim">
+              {description}
+            </p>
+          )}
+        </div>
+      </header>
+
+      <div className="shell py-8 lg:py-10">
+        {/* Control row: filter toggle left, count and sort right. */}
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={() => setPanel(true)}
+            className="btn-primary btn-sm lg:hidden"
+          >
+            <SlidersHorizontal size={15} strokeWidth={2} />
+            Filters
+            {activeCount > 0 && (
+              <span className="ml-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red px-1 text-[11px] text-white">
+                {activeCount}
+              </span>
+            )}
+          </button>
+
+          <p className="font-display text-[15px] font-bold uppercase tracking-[0.04em] text-ink-dim">
+            <span className="text-ink-bright">{products.length}</span>{' '}
+            {products.length === 1 ? 'piece' : 'pieces'}
+          </p>
+
+          <label className="ml-auto flex items-center gap-2.5">
+            <span className="font-sans text-[11px] uppercase tracking-label text-ink-dim">
+              Sort
+            </span>
+            <select
+              value={current.sort}
+              onChange={(e) => setParam('sort', e.target.value)}
+              className="border border-line bg-surface px-3 py-2 font-display text-[13px] font-bold uppercase tracking-[0.04em] text-ink-bright outline-none focus:border-line-bright"
+            >
+              {SORTS.map((s) => (
+                <option key={s.value} value={s.value} className="bg-surface">
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="lg:grid lg:grid-cols-[220px_1fr] lg:gap-10">
+          <aside className="hidden lg:block">
+            <div className="sticky top-28">{filters}</div>
+          </aside>
+
+          <div>
+            {products.length === 0 ? (
+              <div className="border border-line bg-surface px-6 py-20 text-center">
+                <p className="font-display text-[22px] font-bold uppercase text-ink-bright">
+                  Nothing matches
+                </p>
+                <p className="mx-auto mt-3 max-w-sm font-sans text-[13.5px] text-ink-dim">
+                  Try removing a filter, or browse everything in the store.
+                </p>
+                {activeCount > 0 && (
+                  <button type="button" onClick={clearAll} className="btn-ghost btn-sm mt-7">
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:gap-x-5 xl:grid-cols-4">
+                {products.map((p, i) => (
+                  <ProductCard key={p.id} product={p} priority={i < 4} />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Mobile filter sheet */}
+      {panel && (
+        <div className="fixed inset-0 z-[75] lg:hidden">
+          <button
+            type="button"
+            aria-label="Close filters"
+            onClick={() => setPanel(false)}
+            className="absolute inset-0 bg-black/75 backdrop-blur-sm"
+          />
+          <div className="absolute inset-y-0 left-0 flex w-[86%] max-w-xs flex-col border-r border-line bg-base animate-slide-in-right">
+            <div className="flex h-16 items-center justify-between border-b border-line px-5">
+              <h2 className="font-display text-[18px] font-bold uppercase text-ink-bright">
+                Filters
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPanel(false)}
+                aria-label="Close filters"
+                className="p-2 text-ink-dim"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5">{filters}</div>
+            <div className="border-t border-line p-5">
+              <button type="button" onClick={() => setPanel(false)} className="btn-primary w-full">
+                Show results
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function FilterGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <h3 className="mb-3 font-sans text-[11px] font-semibold uppercase tracking-label text-ink-dim">
+        {title}
+      </h3>
+      <div className="space-y-0.5">{children}</div>
+    </div>
+  );
+}
+
+function FilterRow({
+  label,
+  count,
+  active,
+  onClick,
+}: {
+  label: string;
+  count?: number;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={[
+        'flex w-full items-center justify-between py-1.5 text-left font-sans text-[13.5px] transition-colors',
+        active ? 'text-red' : 'text-ink-dim hover:text-ink-bright',
+      ].join(' ')}
+    >
+      <span className="flex items-center gap-2">
+        {active && <span className="h-1.5 w-1.5 rounded-full bg-red" aria-hidden />}
+        {label}
+      </span>
+      {count !== undefined && <span className="text-[12px] text-ink-faint">{count}</span>}
+    </button>
+  );
+}

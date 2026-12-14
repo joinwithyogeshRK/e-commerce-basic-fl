@@ -1,5 +1,6 @@
 import { relations, sql } from 'drizzle-orm';
 import {
+  boolean,
   check,
   index,
   integer,
@@ -13,18 +14,16 @@ import {
 } from 'drizzle-orm/pg-core';
 import { createdAt, primaryId, timestamps } from '@/core/db/types';
 import { productVariants } from '@/modules/catalog/schema';
-import { sellers } from '@/modules/sellers/schema';
 
 export const warehouses = pgTable(
   'warehouses',
   {
     id: primaryId(),
-    sellerId: uuid('seller_id').references(() => sellers.id, { onDelete: 'cascade' }),
     code: varchar('code', { length: 40 }).notNull(),
     name: varchar('name', { length: 160 }).notNull(),
     city: varchar('city', { length: 120 }),
     countryCode: varchar('country_code', { length: 2 }).notNull().default('IN'),
-    isActive: integer('is_active').notNull().default(1),
+    isActive: boolean('is_active').notNull().default(true),
     ...timestamps,
   },
   (t) => [uniqueIndex('warehouses_code_uq').on(t.code)]
@@ -34,8 +33,14 @@ export const warehouses = pgTable(
  * Stock ledger balance, one row per (variant, warehouse).
  *
  * `onHand` is physical stock. `reserved` is stock promised to in-flight carts
- * and unpaid orders. Available = onHand - reserved, and is never stored: a
- * derived column cannot drift out of sync with its inputs.
+ * and unpaid orders. `safetyStock` is held back from sale.
+ *
+ * AVAILABLE TO SELL = onHand - reserved - safetyStock, floored at zero.
+ *
+ * That is the one definition, expressed once in `availability.ts` and used by
+ * the reservation path, the admin screens and every read. It is never stored:
+ * a derived column cannot drift out of sync with its inputs. (An earlier
+ * version of this comment omitted safetyStock and disagreed with the code.)
  *
  * The two CHECK constraints are the real safety net. Even if application code
  * is wrong, Postgres will refuse to let reserved exceed onHand or either go

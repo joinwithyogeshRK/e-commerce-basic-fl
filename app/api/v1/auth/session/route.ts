@@ -12,6 +12,5 @@ export const GET = route({ auth: 'optional' }, async ({ principal }) => {
     user: { id: principal.userId, email: principal.email },
     roles: principal.roles,
     permissions: [...principal.permissions],
-    sellerIds: principal.sellerIds,
   };
 });

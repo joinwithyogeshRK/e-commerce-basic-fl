@@ -41,8 +41,6 @@ export type SessionPrincipal = {
   status: string;
   roles: string[];
   permissions: Set<string>;
-  /** Seller accounts this user may act on, derived from scoped role grants. */
-  sellerIds: string[];
 };
 
 export function generateSessionToken(): string {
@@ -110,7 +108,6 @@ export async function resolveSession(
       phoneE164: phoneIdentities.phoneE164,
       status: users.status,
       roleKey: roles.key,
-      sellerId: userRoles.sellerId,
       permissionKey: permissions.key,
     })
     .from(sessions)
@@ -149,7 +146,6 @@ export async function resolveSession(
     status: head.status,
     roles: [...new Set(rows.map((r) => r.roleKey).filter((v): v is string => !!v))],
     permissions: new Set(rows.map((r) => r.permissionKey).filter((v): v is string => !!v)),
-    sellerIds: [...new Set(rows.map((r) => r.sellerId).filter((v): v is string => !!v))],
   };
 
   return principal;

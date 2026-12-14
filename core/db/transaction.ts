@@ -36,10 +36,33 @@ export type TxOptions = {
   name?: string;
 };
 
-function sqlState(e: unknown): string | undefined {
-  if (e && typeof e === 'object' && 'code' in e) {
-    const code = (e as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
+/**
+ * Extracts the Postgres SQLSTATE from a thrown error.
+ *
+ * Drizzle wraps driver errors in a `DrizzleQueryError` and puts the original
+ * pg error on `.cause`, so reading `e.code` alone finds nothing. That made
+ * every classification below silently fail open: `isRetryableDbError` always
+ * returned false, so serialization failures (40001) were never retried, and
+ * `mapConstraintError` never matched a constraint. The cause chain is walked
+ * here, once, so no caller has to know how the driver wraps things.
+ */
+export function sqlState(e: unknown): string | undefined {
+  let current: unknown = e;
+  for (let depth = 0; current && typeof current === 'object' && depth < 5; depth++) {
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code)) return code;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+/** The constraint a violation names, following the same cause chain. */
+export function violatedConstraint(e: unknown): string | undefined {
+  let current: unknown = e;
+  for (let depth = 0; current && typeof current === 'object' && depth < 5; depth++) {
+    const constraint = (current as { constraint?: unknown }).constraint;
+    if (typeof constraint === 'string') return constraint;
+    current = (current as { cause?: unknown }).cause;
   }
   return undefined;
 }
@@ -106,10 +129,7 @@ export async function withTransaction<T>(
 export function mapConstraintError(e: unknown, map: Record<string, AppError>): never {
   const code = sqlState(e);
   if (code === '23505' || code === '23514' || code === '23503') {
-    const constraint =
-      e && typeof e === 'object' && 'constraint' in e
-        ? String((e as { constraint?: unknown }).constraint)
-        : '';
+    const constraint = violatedConstraint(e) ?? '';
     const mapped = map[constraint];
     if (mapped) throw mapped;
   }

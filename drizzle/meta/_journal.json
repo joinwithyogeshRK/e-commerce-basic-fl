@@ -22,6 +22,69 @@
       "when": 1796973625049,
       "tag": "0002_sms_delivery_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796977445179,
+      "tag": "0003_catalog_single_brand_additive",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796977772064,
+      "tag": "0004_drop_seller_domain",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796978391377,
+      "tag": "0005_search_english_and_trigram",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796984068292,
+      "tag": "0006_retire_seller_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796985592936,
+      "tag": "0007_warehouse_is_active_boolean",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797049616189,
+      "tag": "0008_cart_wishlist_guest_support",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797060377221,
+      "tag": "0009_guest_cart_expiry",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797062007940,
+      "tag": "0010_checkout_orders_additive",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797062030686,
+      "tag": "0011_drop_order_commission",
+      "breakpoints": true
     }
   ]
 }

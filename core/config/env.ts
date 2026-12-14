@@ -28,6 +28,16 @@ const serverSchema = z.object({
   /** Which driver to use. `neon` speaks WebSocket; `node` speaks TCP. */
   DB_DRIVER: z.enum(['neon', 'node']).default('node'),
 
+  /**
+   * Public origin of the storefront, e.g. https://atlasandoak.com
+   *
+   * Canonical links, Open Graph URLs and the sitemap must be absolute, and
+   * they must not be derived from the request Host header: an attacker who
+   * can set Host would otherwise get their own domain written into our
+   * canonical tags. Required in staging and production for that reason.
+   */
+  APP_BASE_URL: z.string().url().default('http://localhost:3000'),
+
   DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(100).default(10_000),
 
@@ -39,7 +49,6 @@ const serverSchema = z.object({
   LOG_PRETTY: bool.default(false),
 
   /** Error tracking. Absent means errors stay in structured logs only. */
-  SENTRY_DSN: z.string().url().optional(),
 
   RATE_LIMIT_ENABLED: bool.default(true),
 
@@ -106,6 +115,9 @@ function load(): ServerEnv {
     const missing: string[] = [];
     if (!e.DATABASE_URL) missing.push('DATABASE_URL');
     if (!e.AUTH_SECRET) missing.push('AUTH_SECRET');
+    // Defaulting to localhost in production would publish localhost canonical
+    // URLs to every crawler, so it must be set explicitly.
+    if (!process.env.APP_BASE_URL) missing.push('APP_BASE_URL');
     // Mock delivery logs codes instead of sending them. Allowing it outside
     // development would mean nobody can sign in — discovered only in the wild.
     if (e.SMS_PROVIDER === 'mock' || e.SMS_MOCK_MODE) {

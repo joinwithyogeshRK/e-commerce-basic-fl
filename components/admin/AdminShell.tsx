@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import {
-  BadgeCheck,
   FolderTree,
   LayoutDashboard,
   LogOut,
@@ -26,7 +25,6 @@ const nav = [
   { href: '/admin/products', label: 'Products', icon: Package },
   { href: '/admin/orders', label: 'Orders', icon: ShoppingCart },
   { href: '/admin/users', label: 'Users', icon: Users },
-  { href: '/admin/sellers', label: 'Sellers', icon: BadgeCheck },
   { href: '/admin/categories', label: 'Categories', icon: FolderTree },
   { href: '/admin/audit-logs', label: 'Audit', icon: ScrollText },
   { href: '/admin/emails', label: 'Outbox', icon: Mail },

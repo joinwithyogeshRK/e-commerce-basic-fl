@@ -1,0 +1,1003 @@
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import type { Tx } from '@/core/db/client';
+import { sqlState, violatedConstraint, withTransaction } from '@/core/db/transaction';
+import { AppError } from '@/core/errors/app-error';
+import { fromNumericString } from '@/core/money';
+import { log } from '@/core/observability/context';
+import type { SessionPrincipal } from '@/core/security/session';
+import { diff, recordAudit } from '@/modules/platform/audit-service';
+import { recomputeProductPricing, publishBlockers } from './pricing';
+import { isValidSlug, slugify, withDiscriminator } from './slug';
+import {
+  categories,
+  collectionProducts,
+  collections,
+  productAttributeValues,
+  productCategories,
+  productImages,
+  productVariants,
+  products,
+} from './schema';
+import type {
+  CreateProductInput,
+  CreateVariantInput,
+  UpdateProductInput,
+  UpdateVariantInput,
+} from './validation';
+
+/**
+ * Catalogue writes.
+ *
+ * Every mutation here runs in one transaction and ends in an audit row
+ * committed with it. Three rules are enforced in this file and nowhere else,
+ * so there is exactly one place to read them:
+ *
+ *  1. Concurrency. Edits are guarded by `version`, compared inside the
+ *     UPDATE's WHERE clause. Two administrators saving the same product
+ *     cannot silently overwrite each other; the loser gets a 409 and sees
+ *     the other's change before retrying.
+ *  2. Pricing. `products.min_price`/`max_price`/`on_sale` are recomputed from
+ *     variants on every variant write, never assigned by a caller.
+ *  3. Lifecycle. draft -> active -> archived, and back to draft from either.
+ *     `pending_review` exists in the enum for migration reasons and is
+ *     unreachable: nothing below can produce it.
+ */
+
+type Actor = SessionPrincipal | null;
+type ProductRow = typeof products.$inferSelect;
+type VariantRow = typeof productVariants.$inferSelect;
+
+const PRODUCT_STATES = {
+  draft: ['active', 'archived'],
+  active: ['draft', 'archived'],
+  archived: ['draft'],
+  pending_review: ['draft'],
+} as const satisfies Record<string, readonly string[]>;
+
+export type ProductStatus = keyof typeof PRODUCT_STATES;
+
+function assertTransition(from: ProductStatus, to: ProductStatus): void {
+  const allowed = PRODUCT_STATES[from] as readonly string[];
+  if (!allowed.includes(to)) {
+    throw AppError.conflict(`A ${from} product cannot move directly to ${to}.`);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ *  Slug allocation
+ * ------------------------------------------------------------------ */
+
+/**
+ * Allocates a unique slug by trying the database, not by asking it first.
+ *
+ * A SELECT-then-INSERT check is a time-of-check/time-of-use race: two
+ * concurrent creates both see the slug free and one hits the unique index
+ * anyway. The index is the only authority, so this inserts, catches 23505 and
+ * retries with a discriminator.
+ */
+const MAX_SLUG_ATTEMPTS = 8;
+
+function isUniqueViolation(e: unknown, constraint?: string): boolean {
+  if (sqlState(e) !== '23505') return false;
+  if (!constraint) return true;
+  return violatedConstraint(e) === constraint;
+}
+
+/**
+ * Retries with a fresh transaction per attempt.
+ *
+ * A unique violation aborts the entire Postgres transaction — every
+ * subsequent statement in it fails with 25P02 — so the retry cannot happen
+ * inside the transaction that just failed. Each attempt therefore runs its
+ * own transaction, and `insert` is handed a candidate slug.
+ */
+async function insertWithUniqueSlug<T>(
+  base: string,
+  constraint: string,
+  insert: (slug: string) => Promise<T>
+): Promise<T> {
+  if (!base) {
+    throw AppError.validation(
+      'A slug could not be derived from the title. Provide one explicitly.'
+    );
+  }
+  for (let attempt = 1; attempt <= MAX_SLUG_ATTEMPTS; attempt++) {
+    const candidate = attempt === 1 ? base : withDiscriminator(base, attempt);
+    try {
+      return await insert(candidate);
+    } catch (e) {
+      if (!isUniqueViolation(e, constraint) || attempt === MAX_SLUG_ATTEMPTS) throw e;
+    }
+  }
+  throw AppError.conflict('Could not allocate a unique slug. Provide one explicitly.');
+}
+
+/* ------------------------------------------------------------------ *
+ *  Associations
+ * ------------------------------------------------------------------ */
+
+/**
+ * Replaces a product's categories.
+ *
+ * Validates that every id exists first: a bad id would otherwise surface as a
+ * foreign-key violation, which is a 500-shaped error for what is really a
+ * caller mistake.
+ */
+async function setCategories(
+  productId: string,
+  categoryIds: string[],
+  primaryCategoryId: string | null | undefined,
+  tx: Tx
+): Promise<void> {
+  await tx.delete(productCategories).where(eq(productCategories.productId, productId));
+  if (categoryIds.length === 0) return;
+
+  const unique = [...new Set(categoryIds)];
+  const found = await tx
+    .select({ id: categories.id })
+    .from(categories)
+    .where(and(inArray(categories.id, unique), isNull(categories.deletedAt)));
+
+  if (found.length !== unique.length) {
+    const known = new Set(found.map((c) => c.id));
+    throw AppError.validation('One or more categories do not exist.', {
+      missing: unique.filter((id) => !known.has(id)),
+    });
+  }
+
+  // Exactly one primary. Defaulting to the first keeps the breadcrumb and
+  // canonical URL deterministic instead of depending on row order.
+  const primary = primaryCategoryId && unique.includes(primaryCategoryId) ? primaryCategoryId : unique[0];
+
+  await tx.insert(productCategories).values(
+    unique.map((categoryId) => ({ productId, categoryId, isPrimary: categoryId === primary }))
+  );
+}
+
+async function setCollections(productId: string, collectionIds: string[], tx: Tx): Promise<void> {
+  await tx.delete(collectionProducts).where(eq(collectionProducts.productId, productId));
+  if (collectionIds.length === 0) return;
+
+  const unique = [...new Set(collectionIds)];
+  const found = await tx
+    .select({ id: collections.id })
+    .from(collections)
+    .where(and(inArray(collections.id, unique), isNull(collections.deletedAt)));
+
+  if (found.length !== unique.length) {
+    const known = new Set(found.map((c) => c.id));
+    throw AppError.validation('One or more collections do not exist.', {
+      missing: unique.filter((id) => !known.has(id)),
+    });
+  }
+
+  await tx
+    .insert(collectionProducts)
+    .values(unique.map((collectionId, i) => ({ productId, collectionId, position: i })));
+}
+
+async function insertVariants(
+  productId: string,
+  variants: CreateVariantInput[],
+  tx: Tx
+): Promise<void> {
+  if (variants.length === 0) return;
+  try {
+    await tx.insert(productVariants).values(
+      variants.map((v, i) => ({
+        productId,
+        sku: v.sku,
+        title: v.title ?? null,
+        price: fromNumericString(v.price),
+        compareAtPrice: v.compareAtPrice ? fromNumericString(v.compareAtPrice) : null,
+        currency: v.currency,
+        options: v.options,
+        weightGrams: v.weightGrams ?? null,
+        isActive: v.isActive,
+        position: v.position || i,
+      }))
+    );
+  } catch (e) {
+    if (isUniqueViolation(e, 'product_variants_sku_uq')) {
+      throw AppError.conflict('That SKU already exists.');
+    }
+    throw e;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ *  Create
+ * ------------------------------------------------------------------ */
+
+export async function createProduct(input: CreateProductInput, actor: Actor) {
+  const base = input.slug ?? slugify(input.title);
+  if (input.slug && !isValidSlug(input.slug)) {
+    throw AppError.validation('The supplied slug is not valid.');
+  }
+
+  const created = await insertWithUniqueSlug(base, 'products_slug_uq', (slug) =>
+    withTransaction(
+      async (tx) => {
+        const [product] = await tx
+          .insert(products)
+          .values({
+            slug,
+            title: input.title,
+            shortDescription: input.shortDescription ?? null,
+            description: input.description ?? null,
+            productType: input.productType,
+            brandId: input.brandId ?? null,
+            currency: input.currency,
+            seoTitle: input.seoTitle ?? null,
+            seoDescription: input.seoDescription ?? null,
+            // Always created as a draft. A product cannot be born published:
+            // publishing is a separate, permissioned, validated step.
+            status: 'draft',
+          })
+          .returning();
+
+        await insertVariants(product.id, input.variants, tx);
+        await setCategories(product.id, input.categoryIds, input.primaryCategoryId, tx);
+        await setCollections(product.id, input.collectionIds, tx);
+        await recomputeProductPricing(product.id, tx);
+
+        await recordAudit(
+          {
+            action: 'catalog.product.created',
+            resourceType: 'product',
+            resourceId: product.id,
+            changes: { slug, title: input.title, variants: input.variants.length },
+            actor,
+          },
+          tx
+        );
+
+        return product;
+      },
+      { name: 'catalog.createProduct' }
+    )
+  );
+
+  log().info('catalog.product_created', { productId: created.id, slug: created.slug });
+  return created;
+}
+
+/* ------------------------------------------------------------------ *
+ *  Update
+ * ------------------------------------------------------------------ */
+
+/**
+ * Applies an optimistic-concurrency update.
+ *
+ * The version check lives in the WHERE clause, so the comparison and the
+ * write are a single atomic statement. Reading the version, comparing it in
+ * JavaScript and then writing would reintroduce exactly the race this exists
+ * to close.
+ */
+async function updateVersioned<R>(
+  table: typeof products | typeof productVariants,
+  id: string,
+  expectedVersion: number,
+  values: Record<string, unknown>,
+  tx: Tx,
+  label: string
+): Promise<R> {
+  const [row] = await tx
+    .update(table)
+    .set({ ...values, version: sql`${table.version} + 1`, updatedAt: new Date() })
+    .where(and(eq(table.id, id), eq(table.version, expectedVersion), isNull(table.deletedAt)))
+    .returning();
+
+  if (!row) {
+    // Distinguish "gone" from "changed underneath you" — they need different
+    // actions from the administrator.
+    const [current] = await tx
+      .select({ version: table.version })
+      .from(table)
+      .where(eq(table.id, id))
+      .limit(1);
+
+    if (!current) throw AppError.notFound(label);
+    throw AppError.conflict(
+      `This ${label} was modified by someone else. Reload and reapply your changes.`,
+      { expectedVersion, currentVersion: current.version }
+    );
+  }
+  return row as R;
+}
+
+export async function updateProduct(productId: string, input: UpdateProductInput, actor: Actor) {
+  if (input.slug && !isValidSlug(input.slug)) {
+    throw AppError.validation('The supplied slug is not valid.');
+  }
+
+  return withTransaction(
+    async (tx) => {
+      const [before] = await tx.select().from(products).where(eq(products.id, productId)).limit(1);
+      if (!before || before.deletedAt) throw AppError.notFound('product');
+
+      const values: Record<string, unknown> = {};
+      if (input.title !== undefined) values.title = input.title;
+      if (input.slug !== undefined) values.slug = input.slug;
+      if (input.shortDescription !== undefined) values.shortDescription = input.shortDescription;
+      if (input.description !== undefined) values.description = input.description;
+      if (input.productType !== undefined) values.productType = input.productType;
+      if (input.brandId !== undefined) values.brandId = input.brandId;
+      if (input.currency !== undefined) values.currency = input.currency;
+      if (input.seoTitle !== undefined) values.seoTitle = input.seoTitle;
+      if (input.seoDescription !== undefined) values.seoDescription = input.seoDescription;
+
+      let updated;
+      try {
+        updated = await updateVersioned<ProductRow>(
+          products,
+          productId,
+          input.version,
+          values,
+          tx,
+          'product'
+        );
+      } catch (e) {
+        if (isUniqueViolation(e, 'products_slug_uq')) {
+          throw AppError.conflict('That slug is already in use by another product.');
+        }
+        throw e;
+      }
+
+      if (input.categoryIds !== undefined) {
+        await setCategories(productId, input.categoryIds, input.primaryCategoryId, tx);
+      }
+      if (input.collectionIds !== undefined) {
+        await setCollections(productId, input.collectionIds, tx);
+      }
+
+      await recordAudit(
+        {
+          action: 'catalog.product.updated',
+          resourceType: 'product',
+          resourceId: productId,
+          changes: diff(before as Record<string, unknown>, values),
+          actor,
+        },
+        tx
+      );
+
+      return updated;
+    },
+    { name: 'catalog.updateProduct' }
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ *  Lifecycle
+ * ------------------------------------------------------------------ */
+
+export async function publishProduct(productId: string, version: number, actor: Actor) {
+  return withTransaction(
+    async (tx) => {
+      const [before] = await tx.select().from(products).where(eq(products.id, productId)).limit(1);
+      if (!before || before.deletedAt) throw AppError.notFound('product');
+
+      assertTransition(before.status as ProductStatus, 'active');
+
+      // Pricing is recomputed first: publishability depends on min_price,
+      // which depends on the variants as they are right now.
+      await recomputeProductPricing(productId, tx);
+
+      const blockers = await publishBlockers(productId, tx);
+      if (blockers.length > 0) {
+        throw AppError.validation('This product is not ready to publish.', { blockers });
+      }
+
+      const updated = await updateVersioned<ProductRow>(
+        products,
+        productId,
+        version,
+        {
+          status: 'active',
+          publishedAt: before.publishedAt ?? new Date(),
+          archivedAt: null,
+        },
+        tx,
+        'product'
+      );
+
+      await recordAudit(
+        {
+          action: 'catalog.product.published',
+          resourceType: 'product',
+          resourceId: productId,
+          changes: { from: before.status, to: 'active' },
+          actor,
+        },
+        tx
+      );
+
+      return updated;
+    },
+    { name: 'catalog.publishProduct' }
+  );
+}
+
+export async function unpublishProduct(productId: string, version: number, actor: Actor) {
+  return withTransaction(
+    async (tx) => {
+      const [before] = await tx.select().from(products).where(eq(products.id, productId)).limit(1);
+      if (!before || before.deletedAt) throw AppError.notFound('product');
+      assertTransition(before.status as ProductStatus, 'draft');
+
+      const updated = await updateVersioned<ProductRow>(
+        products,
+        productId,
+        version,
+        { status: 'draft', archivedAt: null },
+        tx,
+        'product'
+      );
+
+      await recordAudit(
+        {
+          action: 'catalog.product.unpublished',
+          resourceType: 'product',
+          resourceId: productId,
+          changes: { from: before.status, to: 'draft' },
+          actor,
+        },
+        tx
+      );
+      return updated;
+    },
+    { name: 'catalog.unpublishProduct' }
+  );
+}
+
+/**
+ * Archiving, not deleting.
+ *
+ * An archived product disappears from the storefront but keeps its row, so
+ * historical orders referencing it still resolve to a real title and price.
+ * Hard deletion of a product that has ever been ordered destroys order
+ * history, which is why `deleteProduct` below refuses it.
+ */
+export async function archiveProduct(productId: string, version: number, actor: Actor) {
+  return withTransaction(
+    async (tx) => {
+      const [before] = await tx.select().from(products).where(eq(products.id, productId)).limit(1);
+      if (!before || before.deletedAt) throw AppError.notFound('product');
+      assertTransition(before.status as ProductStatus, 'archived');
+
+      const updated = await updateVersioned<ProductRow>(
+        products,
+        productId,
+        version,
+        { status: 'archived', archivedAt: new Date() },
+        tx,
+        'product'
+      );
+
+      await recordAudit(
+        {
+          action: 'catalog.product.archived',
+          resourceType: 'product',
+          resourceId: productId,
+          changes: { from: before.status, to: 'archived' },
+          actor,
+        },
+        tx
+      );
+      return updated;
+    },
+    { name: 'catalog.archiveProduct' }
+  );
+}
+
+/**
+ * Soft deletion.
+ *
+ * Sets `deleted_at` rather than removing the row. The partial unique index on
+ * variant SKUs excludes deleted rows, so a deleted product's SKUs become
+ * reusable while its history stays intact.
+ */
+export async function deleteProduct(productId: string, actor: Actor) {
+  return withTransaction(
+    async (tx) => {
+      const [before] = await tx.select().from(products).where(eq(products.id, productId)).limit(1);
+      if (!before) throw AppError.notFound('product');
+      if (before.deletedAt) return before;
+
+      const now = new Date();
+      const [updated] = await tx
+        .update(products)
+        .set({ deletedAt: now, status: 'archived', archivedAt: before.archivedAt ?? now })
+        .where(eq(products.id, productId))
+        .returning();
+
+      await tx
+        .update(productVariants)
+        .set({ deletedAt: now, isActive: false })
+        .where(and(eq(productVariants.productId, productId), isNull(productVariants.deletedAt)));
+
+      await recordAudit(
+        {
+          action: 'catalog.product.deleted',
+          resourceType: 'product',
+          resourceId: productId,
+          changes: { slug: before.slug, title: before.title },
+          actor,
+        },
+        tx
+      );
+      return updated;
+    },
+    { name: 'catalog.deleteProduct' }
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ *  Variants
+ * ------------------------------------------------------------------ */
+
+export async function addVariant(productId: string, input: CreateVariantInput, actor: Actor) {
+  return withTransaction(
+    async (tx) => {
+      const [product] = await tx
+        .select({ id: products.id, deletedAt: products.deletedAt })
+        .from(products)
+        .where(eq(products.id, productId))
+        .limit(1);
+      if (!product || product.deletedAt) throw AppError.notFound('product');
+
+      await insertVariants(productId, [input], tx);
+      await recomputeProductPricing(productId, tx);
+
+      const [variant] = await tx
+        .select()
+        .from(productVariants)
+        .where(and(eq(productVariants.productId, productId), eq(productVariants.sku, input.sku)))
+        .limit(1);
+
+      await recordAudit(
+        {
+          action: 'catalog.variant.created',
+          resourceType: 'product_variant',
+          resourceId: variant?.id ?? null,
+          changes: { productId, sku: input.sku },
+          actor,
+        },
+        tx
+      );
+      return variant;
+    },
+    { name: 'catalog.addVariant' }
+  );
+}
+
+export async function updateVariant(
+  productId: string,
+  variantId: string,
+  input: UpdateVariantInput,
+  actor: Actor
+) {
+  return withTransaction(
+    async (tx) => {
+      const [before] = await tx
+        .select()
+        .from(productVariants)
+        .where(and(eq(productVariants.id, variantId), eq(productVariants.productId, productId)))
+        .limit(1);
+      if (!before || before.deletedAt) throw AppError.notFound('variant');
+
+      const values: Record<string, unknown> = {};
+      if (input.sku !== undefined) values.sku = input.sku;
+      if (input.title !== undefined) values.title = input.title;
+      if (input.price !== undefined) values.price = fromNumericString(input.price);
+      if (input.compareAtPrice !== undefined) {
+        values.compareAtPrice = input.compareAtPrice ? fromNumericString(input.compareAtPrice) : null;
+      }
+      if (input.currency !== undefined) values.currency = input.currency;
+      if (input.options !== undefined) values.options = input.options;
+      if (input.weightGrams !== undefined) values.weightGrams = input.weightGrams;
+      if (input.isActive !== undefined) values.isActive = input.isActive;
+      if (input.position !== undefined) values.position = input.position;
+
+      let updated;
+      try {
+        updated = await updateVersioned<VariantRow>(
+          productVariants,
+          variantId,
+          input.version,
+          values,
+          tx,
+          'variant'
+        );
+      } catch (e) {
+        if (isUniqueViolation(e, 'product_variants_sku_uq')) {
+          throw AppError.conflict('That SKU already exists.');
+        }
+        throw e;
+      }
+
+      await recomputeProductPricing(productId, tx);
+
+      await recordAudit(
+        {
+          action: 'catalog.variant.updated',
+          resourceType: 'product_variant',
+          resourceId: variantId,
+          changes: diff(before as Record<string, unknown>, values),
+          actor,
+        },
+        tx
+      );
+      return updated;
+    },
+    { name: 'catalog.updateVariant' }
+  );
+}
+
+/**
+ * Removes a variant, refusing to remove the last active one on a live product.
+ *
+ * An active product with no purchasable variant is a page that cannot be
+ * bought from. The database CHECK cannot express "across sibling rows", so
+ * the rule lives here and the publish path enforces the same invariant.
+ */
+export async function deleteVariant(productId: string, variantId: string, actor: Actor) {
+  return withTransaction(
+    async (tx) => {
+      const [before] = await tx
+        .select()
+        .from(productVariants)
+        .where(and(eq(productVariants.id, variantId), eq(productVariants.productId, productId)))
+        .limit(1);
+      if (!before || before.deletedAt) throw AppError.notFound('variant');
+
+      const [product] = await tx
+        .select({ status: products.status })
+        .from(products)
+        .where(eq(products.id, productId))
+        .limit(1);
+
+      const [{ count }] = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(productVariants)
+        .where(
+          and(
+            eq(productVariants.productId, productId),
+            eq(productVariants.isActive, true),
+            isNull(productVariants.deletedAt)
+          )
+        );
+
+      if (product?.status === 'active' && Number(count) <= 1 && before.isActive) {
+        throw AppError.conflict(
+          'A published product must keep at least one active variant. Archive the product instead.'
+        );
+      }
+
+      await tx
+        .update(productVariants)
+        .set({ deletedAt: new Date(), isActive: false })
+        .where(eq(productVariants.id, variantId));
+
+      await recomputeProductPricing(productId, tx);
+
+      await recordAudit(
+        {
+          action: 'catalog.variant.deleted',
+          resourceType: 'product_variant',
+          resourceId: variantId,
+          changes: { productId, sku: before.sku },
+          actor,
+        },
+        tx
+      );
+    },
+    { name: 'catalog.deleteVariant' }
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ *  Default variant
+ * ------------------------------------------------------------------ */
+
+/**
+ * Derives a SKU from the product slug: `silk-scarf` -> `SILK-SCARF`.
+ * Slug characters are already within the SKU charset, so no escaping is
+ * needed; uniqueness is settled by the index, not by this function.
+ */
+function skuFromSlug(slug: string, attempt: number): string {
+  const base = slug.toUpperCase().slice(0, 70).replace(/-+$/g, '');
+  return attempt === 1 ? base : `${base}-${attempt}`;
+}
+
+/**
+ * Gives a product exactly one option-less purchasable variant.
+ *
+ * Some things Atlas & Oak sells have nothing to choose: a one-size scarf, a
+ * standard necklace, a single-finish wallet. Price lives on the variant, not
+ * the product, because the variant is what a customer buys and what stock is
+ * held against — so such a product still needs a variant row. Before this,
+ * publishing one meant hand-creating a dummy variant.
+ *
+ * This creates a GENUINE variant: a real unique SKU, its own price, its own
+ * inventory and reservation behaviour. It is not a placeholder and it takes
+ * no shortcut around variant-level pricing or stock.
+ *
+ * Idempotent. If the product already has any live variant, that variant is
+ * returned untouched and nothing is created — a retried request, a
+ * double-clicked button or a replayed job cannot produce a second default.
+ * The check and the insert share one transaction, so two concurrent callers
+ * cannot both pass the check; the partial unique index on SKU is the backstop.
+ */
+export async function ensureDefaultVariant(
+  productId: string,
+  input: { price: string; compareAtPrice?: string | null; sku?: string | null },
+  actor: Actor
+): Promise<{ variant: VariantRow; created: boolean }> {
+  const MAX_SKU_ATTEMPTS = 8;
+
+  for (let attempt = 1; attempt <= MAX_SKU_ATTEMPTS; attempt++) {
+    try {
+      return await withTransaction(
+        async (tx) => {
+          const [product] = await tx
+            .select({ id: products.id, slug: products.slug, deletedAt: products.deletedAt })
+            .from(products)
+            .where(eq(products.id, productId))
+            .limit(1);
+          if (!product || product.deletedAt) throw AppError.notFound('product');
+
+          // Idempotency: any surviving variant means this product is already
+          // served, whether it has options or not.
+          const existing = await tx
+            .select()
+            .from(productVariants)
+            .where(
+              and(eq(productVariants.productId, productId), isNull(productVariants.deletedAt))
+            )
+            .limit(1);
+
+          if (existing.length > 0) return { variant: existing[0], created: false };
+
+          const [variant] = await tx
+            .insert(productVariants)
+            .values({
+              productId,
+              sku: input.sku?.trim() || skuFromSlug(product.slug, attempt),
+              title: null,
+              price: fromNumericString(input.price),
+              compareAtPrice: input.compareAtPrice
+                ? fromNumericString(input.compareAtPrice)
+                : null,
+              // No options: this is precisely what marks it as the product's
+              // single, unchoosable variant, and what the storefront reads to
+              // decide not to render a selector.
+              options: {},
+              isActive: true,
+              position: 0,
+            })
+            .returning();
+
+          await recomputeProductPricing(productId, tx);
+
+          await recordAudit(
+            {
+              action: 'catalog.variant.default_created',
+              resourceType: 'product_variant',
+              resourceId: variant.id,
+              changes: { productId, sku: variant.sku },
+              actor,
+            },
+            tx
+          );
+
+          return { variant, created: true };
+        },
+        { name: 'catalog.ensureDefaultVariant' }
+      );
+    } catch (e) {
+      // A caller-supplied SKU that collides is their mistake, not something
+      // to silently rename.
+      if (input.sku) {
+        if (isUniqueViolation(e, 'product_variants_sku_uq')) {
+          throw AppError.conflict('That SKU already exists.');
+        }
+        throw e;
+      }
+      if (!isUniqueViolation(e, 'product_variants_sku_uq') || attempt === MAX_SKU_ATTEMPTS) throw e;
+    }
+  }
+
+  throw AppError.conflict('Could not allocate a unique SKU. Provide one explicitly.');
+}
+
+/* ------------------------------------------------------------------ *
+ *  Attribute values
+ * ------------------------------------------------------------------ */
+
+export async function setProductAttributeValues(
+  productId: string,
+  values: { attributeId: string; value: string }[],
+  actor: Actor
+) {
+  return withTransaction(
+    async (tx) => {
+      await tx
+        .delete(productAttributeValues)
+        .where(eq(productAttributeValues.productId, productId));
+
+      if (values.length > 0) {
+        // De-duplicate before insert: the unique index would reject a repeated
+        // (product, attribute, value) and fail the whole statement.
+        const seen = new Set<string>();
+        const rows = values.filter((v) => {
+          const key = `${v.attributeId}:${v.value}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        await tx.insert(productAttributeValues).values(rows.map((v) => ({ productId, ...v })));
+      }
+
+      await recordAudit(
+        {
+          action: 'catalog.product.attributes_set',
+          resourceType: 'product',
+          resourceId: productId,
+          changes: { count: values.length },
+          actor,
+        },
+        tx
+      );
+    },
+    { name: 'catalog.setAttributeValues' }
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ *  Images
+ * ------------------------------------------------------------------ */
+
+/**
+ * Adds a product image.
+ *
+ * No bytes pass through here. `url` references media hosted elsewhere; no
+ * storage provider is configured, so there is no upload endpoint and this
+ * cannot be used to ingest a file. See docs/ARCHITECTURE.md §20.
+ */
+export async function addProductImage(
+  productId: string,
+  input: {
+    url: string;
+    variantId?: string | null;
+    alt?: string | null;
+    role?: 'gallery' | 'swatch' | 'lifestyle' | 'size_chart';
+    isPrimary?: boolean;
+    position?: number;
+    width?: number | null;
+    height?: number | null;
+  },
+  actor: Actor
+) {
+  return withTransaction(
+    async (tx) => {
+      const [product] = await tx
+        .select({ id: products.id, deletedAt: products.deletedAt })
+        .from(products)
+        .where(eq(products.id, productId))
+        .limit(1);
+      if (!product || product.deletedAt) throw AppError.notFound('product');
+
+      // One primary per product is a partial unique index, so the previous
+      // primary must be demoted in the same transaction or the insert fails.
+      if (input.isPrimary) {
+        await tx
+          .update(productImages)
+          .set({ isPrimary: false })
+          .where(and(eq(productImages.productId, productId), eq(productImages.isPrimary, true)));
+      }
+
+      const [image] = await tx
+        .insert(productImages)
+        .values({
+          productId,
+          variantId: input.variantId ?? null,
+          url: input.url,
+          alt: input.alt ?? null,
+          role: input.role ?? 'gallery',
+          isPrimary: input.isPrimary ?? false,
+          position: input.position ?? 0,
+          width: input.width ?? null,
+          height: input.height ?? null,
+        })
+        .returning();
+
+      await recordAudit(
+        {
+          action: 'catalog.image.added',
+          resourceType: 'product_image',
+          resourceId: image.id,
+          changes: { productId, role: image.role, isPrimary: image.isPrimary },
+          actor,
+        },
+        tx
+      );
+      return image;
+    },
+    { name: 'catalog.addProductImage' }
+  );
+}
+
+export async function deleteProductImage(productId: string, imageId: string, actor: Actor) {
+  return withTransaction(
+    async (tx) => {
+      const [deleted] = await tx
+        .delete(productImages)
+        .where(and(eq(productImages.id, imageId), eq(productImages.productId, productId)))
+        .returning();
+      if (!deleted) throw AppError.notFound('image');
+
+      // Losing the primary must not leave the product without one.
+      if (deleted.isPrimary) {
+        const [next] = await tx
+          .select({ id: productImages.id })
+          .from(productImages)
+          .where(eq(productImages.productId, productId))
+          .orderBy(productImages.position, productImages.id)
+          .limit(1);
+        if (next) {
+          await tx
+            .update(productImages)
+            .set({ isPrimary: true })
+            .where(eq(productImages.id, next.id));
+        }
+      }
+
+      await recordAudit(
+        {
+          action: 'catalog.image.deleted',
+          resourceType: 'product_image',
+          resourceId: imageId,
+          changes: { productId },
+          actor,
+        },
+        tx
+      );
+    },
+    { name: 'catalog.deleteProductImage' }
+  );
+}
+
+export async function reorderProductImages(productId: string, order: string[], actor: Actor) {
+  return withTransaction(
+    async (tx) => {
+      const existing = await tx
+        .select({ id: productImages.id })
+        .from(productImages)
+        .where(eq(productImages.productId, productId));
+
+      const known = new Set(existing.map((i) => i.id));
+      const unknown = order.filter((id) => !known.has(id));
+      if (unknown.length > 0) {
+        throw AppError.validation('One or more images do not belong to this product.', { unknown });
+      }
+
+      for (const [position, id] of order.entries()) {
+        await tx.update(productImages).set({ position }).where(eq(productImages.id, id));
+      }
+
+      await recordAudit(
+        {
+          action: 'catalog.image.reordered',
+          resourceType: 'product',
+          resourceId: productId,
+          changes: { count: order.length },
+          actor,
+        },
+        tx
+      );
+    },
+    { name: 'catalog.reorderProductImages' }
+  );
+}

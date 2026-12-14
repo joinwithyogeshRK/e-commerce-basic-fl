@@ -6,7 +6,6 @@
  * Kit and the query builder need.
  */
 export * from '@/modules/identity/schema';
-export * from '@/modules/sellers/schema';
 export * from '@/modules/catalog/schema';
 export * from '@/modules/inventory/schema';
 export * from '@/modules/cart/schema';

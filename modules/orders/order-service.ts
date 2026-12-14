@@ -1,16 +1,23 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { getDb } from '@/core/db/client';
 import { withTransaction } from '@/core/db/transaction';
 import { AppError } from '@/core/errors/app-error';
 import { orderNumber } from '@/core/ids';
 import { log } from '@/core/observability/context';
-import { add, allocate, multiplyByQuantity, percentOf, subtract, zero, type Minor } from '@/core/money';
-import { carts, cartItems } from '@/modules/cart/schema';
-import { productVariants, products } from '@/modules/catalog/schema';
+import { toNumericString, zero, type Minor } from '@/core/money';
+import { carts } from '@/modules/cart/schema';
 import { orders, orderItems, orderStatusHistory } from './schema';
-import { commitReservations, releaseReservations, reserveStock } from '@/modules/inventory/reservation-service';
-import { enqueue } from '@/core/jobs/queue';
-import { JOB_TYPES } from '@/core/jobs/types';
+import {
+  commitReservations,
+  releaseReservations,
+  reserveStock,
+} from '@/modules/inventory/reservation-service';
+import { resolvePrimaryWarehouseId } from '@/modules/inventory/availability';
+import { getAddress, toAddressSnapshot } from '@/modules/identity/address-service';
+import { recordAudit } from '@/modules/platform/audit-service';
+import { computeTotals, revalidateCartLines } from './checkout-service';
+import { getCheckoutPolicy, requireConfiguredCheckout } from './checkout-config';
+import type { Tx } from '@/core/db/client';
 
 /**
  * Order placement.
@@ -38,232 +45,242 @@ import { JOB_TYPES } from '@/core/jobs/types';
  */
 
 export type PlaceOrderInput = {
-  cartId: string;
-  userId?: string;
-  email: string;
-  shippingAddress: Record<string, unknown>;
-  billingAddress?: Record<string, unknown>;
-  warehouseId: string;
-  /** Prices the client last displayed, keyed by variant. Used to detect drift. */
-  expectedUnitPrices?: Record<string, number>;
-  couponCode?: string;
-  shippingTotal?: Minor;
-  taxBps?: number;
+  /** Always from the verified session. Guests cannot place orders. */
+  userId: string;
+  /** Must belong to `userId`; verified here, not trusted from the client. */
+  addressId: string;
+  email?: string | null;
+  phone?: string | null;
+  /**
+   * Prices the client last displayed, keyed by variant, in minor units.
+   *
+   * Used ONLY to detect that what the customer saw has since changed. It is
+   * never used to price anything — the charge always comes from the
+   * catalogue. Supplying a low value here changes nothing except whether the
+   * customer is asked to re-confirm.
+   */
+  acknowledgedPrices?: Record<string, number>;
 };
 
 export type PlacedOrder = {
   orderId: string;
   orderNumber: string;
-  grandTotal: number;
+  grandTotal: Minor;
   currency: string;
   status: string;
+  paymentStatus: string;
   reservationGroupId: string;
+  reservationExpiresAt: Date;
 };
 
-const DEFAULT_TAX_BPS = 800; // 8% — a placeholder until the tax module lands.
+/**
+ * Places an order.
+ *
+ * ── One transaction, in this order, for these reasons ──────────────────────
+ *   1. Resolve and LOCK the customer's active cart. A second tab mutating it
+ *      mid-checkout blocks here rather than racing us.
+ *   2. Verify the address belongs to this customer, and snapshot it.
+ *   3. Revalidate every line against the live catalogue and live stock, with
+ *      the cart rows locked. The cart's price snapshot is advisory; the
+ *      charge comes from the catalogue.
+ *   4. Reserve stock — `reserveStock` accepts our `tx` and runs inside it, so
+ *      a later failure rolls the holds back with everything else. There is no
+ *      window in which stock is held for an order that does not exist.
+ *   5. Price the order from the CONFIGURED policy, refusing if it is not set.
+ *   6. Insert order, items and status history.
+ *   7. Mark the cart converted.
+ *
+ * A crash at any point leaves no order, no orphaned reservation and an intact
+ * cart. Duplicate submissions are handled by the idempotency wrapper one
+ * layer up — a rolled-back transaction and a double-tapped button are
+ * different problems.
+ *
+ * ── Payment ────────────────────────────────────────────────────────────────
+ * Out of scope. The order is created `pending` / `unpaid` with stock HELD but
+ * not committed, and `reservationExpiresAt` bounds how long that lasts.
+ * Nothing here marks anything paid.
+ */
+export async function placeOrder(input: PlaceOrderInput, tx: Tx): Promise<PlacedOrder> {
+  const db = tx as unknown as ReturnType<typeof getDb>;
 
-export async function placeOrder(input: PlaceOrderInput): Promise<PlacedOrder> {
-  return withTransaction(
-    async (tx) => {
-      const db = tx as unknown as ReturnType<typeof getDb>;
+  /* ---------- 0. refuse before doing anything if pricing is unknown ---------- */
+  const policy = getCheckoutPolicy();
+  requireConfiguredCheckout(policy);
 
-      /* ---------- 1. lock the cart ---------- */
-      const [cart] = await db
-        .select()
-        .from(carts)
-        .where(eq(carts.id, input.cartId))
-        .for('update')
-        .limit(1);
+  /* ---------- 1. lock the cart ---------- */
+  const [cart] = await db
+    .select()
+    .from(carts)
+    .where(and(eq(carts.userId, input.userId), eq(carts.status, 'active')))
+    .for('update')
+    .limit(1);
 
-      if (!cart) throw AppError.notFound('Cart');
-      if (cart.status !== 'active') {
-        throw AppError.conflict('This cart has already been checked out.', { status: cart.status });
-      }
-      if (input.userId && cart.userId && cart.userId !== input.userId) {
-        // Never let one customer check out another's cart.
-        throw AppError.notFound('Cart');
-      }
+  if (!cart) throw AppError.validation('Your bag is empty.');
 
-      const lines = await db
-        .select()
-        .from(cartItems)
-        .where(eq(cartItems.cartId, cart.id))
-        .for('update');
+  /* ---------- 2. address, verified and snapshotted ---------- */
+  const address = await getAddress(input.userId, input.addressId, tx);
+  if (!address) throw AppError.notFound('address');
+  const shippingAddress = toAddressSnapshot(address);
 
-      if (lines.length === 0) throw AppError.validation('Cart is empty');
+  /* ---------- 3. revalidate against live data, rows locked ---------- */
+  const { lines, issues } = await revalidateCartLines(cart.id, tx, { lockRows: true });
 
-      /* ---------- 2. re-read authoritative prices ---------- */
-      const variantIds = lines.map((l) => l.variantId);
-      const catalogRows = await db
-        .select({
-          variantId: productVariants.id,
-          sellerId: productVariants.sellerId,
-          sku: productVariants.sku,
-          price: productVariants.price,
-          currency: productVariants.currency,
-          isActive: productVariants.isActive,
-          variantTitle: productVariants.title,
-          productTitle: products.title,
-          productStatus: products.status,
-        })
-        .from(productVariants)
-        .innerJoin(products, eq(products.id, productVariants.productId))
-        .where(inArray(productVariants.id, variantIds));
+  /*
+   * Blocking issues are reported BEFORE the empty check.
+   *
+   * When every line has been withdrawn, `lines` is empty but the bag is not —
+   * telling the customer "your bag is empty" would be both wrong and useless.
+   * They need to know what became unavailable.
+   */
+  const blocking = issues.filter((i) => i.reason !== 'price_changed');
+  if (blocking.length > 0) {
+    throw AppError.conflict('Some items in your bag are no longer available.', {
+      issues: blocking,
+    });
+  }
 
-      const catalog = new Map(catalogRows.map((r) => [r.variantId, r]));
+  if (lines.length === 0) throw AppError.validation('Your bag is empty.');
 
-      const priceChanges: { variantId: string; was: number; now: number }[] = [];
-      const unavailable: string[] = [];
+  /*
+   * A price change needs the customer's acknowledgement. We will not charge a
+   * different number than they were shown, in either direction, without
+   * telling them.
+   */
+  const unacknowledged = issues
+    .filter((i) => i.reason === 'price_changed')
+    .filter((i) => input.acknowledgedPrices?.[i.variantId] !== i.currentPrice);
 
-      for (const line of lines) {
-        const v = catalog.get(line.variantId);
-        if (!v || !v.isActive || v.productStatus !== 'active') {
-          unavailable.push(line.variantId);
-          continue;
-        }
-        const expected = input.expectedUnitPrices?.[line.variantId];
-        if (expected !== undefined && expected !== v.price) {
-          priceChanges.push({ variantId: line.variantId, was: expected, now: v.price });
-        }
-      }
+  if (unacknowledged.length > 0) {
+    throw new AppError('PRECONDITION_FAILED', 'Prices changed since you reviewed your bag.', {
+      details: { issues: unacknowledged },
+    });
+  }
 
-      if (unavailable.length > 0) {
-        throw AppError.conflict('Some items are no longer available.', { variantIds: unavailable });
-      }
-      if (priceChanges.length > 0) {
-        // Surfaced to the UI so the customer can re-confirm. We do not silently
-        // charge a different amount than was displayed.
-        throw new AppError('PRECONDITION_FAILED', 'Prices changed since you last viewed your cart.', {
-          details: { priceChanges },
-        });
-      }
+  /* ---------- 4. reserve, inside this transaction ---------- */
+  const warehouseId = await resolvePrimaryWarehouseId(tx);
 
-      /* ---------- 3. reserve stock atomically ---------- */
-      const reservation = await reserveStock(
-        {
-          lines: lines.map((l) => ({
-            variantId: l.variantId,
-            warehouseId: input.warehouseId,
-            quantity: l.quantity,
-          })),
-          cartId: cart.id,
-          userId: input.userId,
-        },
-        tx
-      );
+  const reservation = await reserveStock(
+    {
+      lines: lines.map((l) => ({
+        variantId: l.variantId,
+        warehouseId,
+        quantity: l.quantity,
+      })),
+      cartId: cart.id,
+      userId: input.userId,
+    },
+    tx
+  );
 
-      if (!reservation.ok) throw reservation.error;
+  if (!reservation.ok) throw reservation.error;
 
-      /* ---------- 4. compute totals in integer minor units ---------- */
-      const computed = lines.map((line) => {
-        const v = catalog.get(line.variantId)!;
-        const lineSubtotal = multiplyByQuantity(v.price, line.quantity);
-        return { line, v, lineSubtotal };
-      });
+  /* ---------- 5. price from the configured policy ---------- */
+  const totals = computeTotals(lines, policy);
 
-      const subtotal = add(...computed.map((c) => c.lineSubtotal));
-      const discountTotal = zero; // Coupon engine lands in the promotions phase.
-      const shippingTotal = input.shippingTotal ?? zero;
+  /* ---------- 6. persist ---------- */
+  const number = orderNumber();
+  const [order] = await db
+    .insert(orders)
+    .values({
+      orderNumber: number,
+      userId: input.userId,
+      email: input.email ?? null,
+      phone: input.phone ?? (address.phone as string),
+      status: 'pending',
+      paymentStatus: 'unpaid',
+      currency: lines[0].currency,
+      subtotal: totals.subtotal,
+      discountTotal: totals.discountTotal,
+      shippingTotal: totals.shippingTotal,
+      taxTotal: totals.taxTotal,
+      grandTotal: totals.grandTotal,
+      shippingAddress,
+      reservationGroupId: reservation.value.reservationGroupId,
+      reservationExpiresAt: reservation.value.expiresAt,
+      placedAt: new Date(),
+    })
+    .returning();
 
-      // Order-level discount is apportioned across lines by value so that
-      // per-line tax and future partial refunds stay exact.
-      const discountShares = discountTotal > 0
-        ? allocate(discountTotal, computed.map((c) => c.lineSubtotal))
-        : computed.map(() => zero);
+  await db.insert(orderItems).values(
+    lines.map((l) => ({
+      orderId: order.id,
+      variantId: l.variantId,
+      // Every one of these is a SNAPSHOT. An invoice must stay true after the
+      // catalogue is renamed, repriced, unpublished or deleted.
+      productTitle: l.productTitle,
+      variantTitle: l.variantTitle,
+      sku: l.sku,
+      variantOptions: l.options,
+      imageUrl: l.imageUrl,
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      lineSubtotal: l.lineSubtotal,
+      lineDiscount: zero,
+      lineTax: zero,
+      lineTotal: l.lineSubtotal,
+    }))
+  );
 
-      const taxBps = input.taxBps ?? DEFAULT_TAX_BPS;
-      const lineTaxes = computed.map((c, i) =>
-        percentOf(subtract(c.lineSubtotal, discountShares[i]), taxBps)
-      );
-      const taxTotal = add(...lineTaxes);
-      const grandTotal = add(subtract(subtotal, discountTotal), shippingTotal, taxTotal);
+  await db.insert(orderStatusHistory).values({
+    orderId: order.id,
+    fromStatus: null,
+    toStatus: 'pending',
+    note: 'Order placed. Awaiting payment.',
+    actorUserId: input.userId,
+  });
 
-      /* ---------- 5. persist ---------- */
-      const number = orderNumber();
-      const [order] = await db
-        .insert(orders)
-        .values({
-          orderNumber: number,
-          userId: input.userId ?? null,
-          email: input.email,
-          status: 'pending',
-          paymentStatus: 'unpaid',
-          currency: cart.currency,
-          subtotal,
-          discountTotal,
-          shippingTotal,
-          taxTotal,
-          grandTotal,
-          couponCode: input.couponCode ?? null,
-          shippingAddress: input.shippingAddress,
-          billingAddress: input.billingAddress ?? null,
-          reservationGroupId: reservation.value.reservationGroupId,
-          placedAt: new Date(),
-        })
-        .returning({ id: orders.id, orderNumber: orders.orderNumber });
+  /* ---------- 7. retire the cart ---------- */
+  // Converted, not emptied: the lines are the record of what became this
+  // order, and a converted cart can never be checked out again because every
+  // lookup is scoped to `status = 'active'`. A new cart is created lazily on
+  // the customer's next add.
+  await db
+    .update(carts)
+    .set({ status: 'converted', version: sql`${carts.version} + 1`, updatedAt: new Date() })
+    .where(eq(carts.id, cart.id));
 
-      await db.insert(orderItems).values(
-        computed.map((c, i) => ({
-          orderId: order.id,
-          sellerId: c.v.sellerId,
-          variantId: c.line.variantId,
-          productTitle: c.v.productTitle,
-          variantTitle: c.v.variantTitle,
-          sku: c.v.sku,
-          quantity: c.line.quantity,
-          unitPrice: c.v.price,
-          lineSubtotal: c.lineSubtotal,
-          lineDiscount: discountShares[i],
-          lineTax: lineTaxes[i],
-          lineTotal: add(subtract(c.lineSubtotal, discountShares[i]), lineTaxes[i]),
-        }))
-      );
-
-      await db.insert(orderStatusHistory).values({
-        orderId: order.id,
-        fromStatus: null,
-        toStatus: 'pending',
-        note: 'Order created; stock reserved pending payment.',
-        actorUserId: input.userId ?? null,
-      });
-
-      await db
-        .update(carts)
-        .set({ status: 'converted', version: sql`${carts.version} + 1` })
-        .where(eq(carts.id, cart.id));
-
-      // Enqueued inside the transaction: if the order rolls back, so does the
-      // job. A transactional outbox in all but name.
-      await enqueue(
-        JOB_TYPES.EXPIRE_RESERVATIONS,
-        { batchSize: 200 },
-        { runAt: reservation.value.expiresAt, uniqueKey: `expire:${reservation.value.reservationGroupId}` },
-        tx
-      );
-
-      log().info('order.placed', {
-        orderId: order.id,
+  await recordAudit(
+    {
+      action: 'orders.order.placed',
+      resourceType: 'order',
+      resourceId: order.id,
+      changes: {
         orderNumber: number,
         lines: lines.length,
-        grandTotal,
-      });
-
-      return {
-        orderId: order.id,
-        orderNumber: order.orderNumber,
-        grandTotal,
-        currency: cart.currency,
-        status: 'pending',
-        reservationGroupId: reservation.value.reservationGroupId,
-      };
+        grandTotal: toNumericString(totals.grandTotal),
+        currency: order.currency,
+      },
+      actorUserId: input.userId,
     },
-    { name: 'orders.place' }
+    tx
   );
+
+  log().info('order.placed', {
+    orderId: order.id,
+    orderNumber: number,
+    lines: lines.length,
+    reservationGroupId: reservation.value.reservationGroupId,
+  });
+
+  return {
+    orderId: order.id,
+    orderNumber: number,
+    grandTotal: totals.grandTotal,
+    currency: order.currency,
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    reservationGroupId: reservation.value.reservationGroupId,
+    reservationExpiresAt: reservation.value.expiresAt,
+  };
 }
 
 /**
- * Seam for the payment phase. Commits the held stock and advances the order.
- * Kept here, not in a route handler, so the state machine has one owner.
+ * THE PAYMENT SEAM.
+ *
+ * The only path by which an order becomes paid and confirmed, and the single
+ * function the future Razorpay phase will call once it has VERIFIED a payment
+ * signature or webhook. It is deliberately not reachable from any admin
+ * route: nobody marks an order paid by hand.
  */
 export async function confirmOrderPayment(orderId: string, actorUserId?: string): Promise<void> {
   await withTransaction(
@@ -288,7 +305,10 @@ export async function confirmOrderPayment(orderId: string, actorUserId?: string)
         .set({
           status: 'confirmed',
           paymentStatus: 'paid',
+          // Stock is committed, not held; the expiry sweep must ignore it.
+          reservationExpiresAt: null,
           version: sql`${orders.version} + 1`,
+          updatedAt: new Date(),
         })
         .where(and(eq(orders.id, orderId), eq(orders.version, order.version)));
 
@@ -327,7 +347,14 @@ export async function cancelOrder(orderId: string, reason: string, actorUserId?:
 
       await db
         .update(orders)
-        .set({ status: 'cancelled', cancelledAt: new Date(), version: sql`${orders.version} + 1` })
+        .set({
+          status: 'cancelled',
+          cancelledAt: new Date(),
+          // The hold is gone, so the row must leave the expiry index too.
+          reservationExpiresAt: null,
+          version: sql`${orders.version} + 1`,
+          updatedAt: new Date(),
+        })
         .where(eq(orders.id, orderId));
 
       await db.insert(orderStatusHistory).values({
@@ -337,7 +364,194 @@ export async function cancelOrder(orderId: string, reason: string, actorUserId?:
         note: reason,
         actorUserId: actorUserId ?? null,
       });
+
+      await recordAudit(
+        {
+          action: 'orders.order.cancelled',
+          resourceType: 'order',
+          resourceId: orderId,
+          changes: { from: order.status, reason, releasedStock: order.paymentStatus === 'unpaid' },
+          actorUserId: actorUserId ?? null,
+        },
+        tx
+      );
     },
     { name: 'orders.cancel' }
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ *  Lifecycle
+ * ------------------------------------------------------------------ */
+
+/**
+ * Allowed order-status transitions.
+ *
+ * `confirmed` is absent from every entry here on purpose: an order becomes
+ * confirmed only through `confirmOrderPayment`, which is the payment
+ * provider's seam. No administrative action can reach it, so no member of
+ * staff can mark an unpaid order as paid by changing a dropdown.
+ *
+ * `returned` likewise belongs to the returns module, not to this transition
+ * table.
+ */
+export const ADMIN_ORDER_TRANSITIONS: Record<string, readonly string[]> = {
+  pending: ['cancelled'],
+  confirmed: ['processing', 'cancelled'],
+  processing: ['shipped', 'cancelled'],
+  partially_shipped: ['shipped', 'cancelled'],
+  shipped: ['delivered'],
+  delivered: [],
+  cancelled: [],
+  returned: [],
+};
+
+export function assertAdminTransition(from: string, to: string): void {
+  const allowed = ADMIN_ORDER_TRANSITIONS[from] ?? [];
+  if (!allowed.includes(to)) {
+    throw AppError.conflict(
+      `An order cannot move from ${from} to ${to}.`,
+      { from, to, allowed }
+    );
+  }
+}
+
+/**
+ * Advances an order's fulfilment status on behalf of staff.
+ *
+ * Fulfilment only. Payment status is untouched — see the transition table.
+ */
+export async function advanceOrderStatus(
+  orderId: string,
+  toStatus: string,
+  note: string,
+  actorUserId: string
+): Promise<{ orderId: string; status: string }> {
+  return withTransaction(
+    async (tx) => {
+      const db = tx as unknown as ReturnType<typeof getDb>;
+      const [order] = await db
+        .select()
+        .from(orders)
+        .where(eq(orders.id, orderId))
+        .for('update')
+        .limit(1);
+
+      if (!order) throw AppError.notFound('order');
+      assertAdminTransition(order.status, toStatus);
+
+      await db
+        .update(orders)
+        .set({
+          status: toStatus as 'processing',
+          version: sql`${orders.version} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(eq(orders.id, orderId));
+
+      await db.insert(orderStatusHistory).values({
+        orderId,
+        fromStatus: order.status,
+        toStatus: toStatus as 'processing',
+        note,
+        actorUserId,
+      });
+
+      await recordAudit(
+        {
+          action: 'orders.order.status_changed',
+          resourceType: 'order',
+          resourceId: orderId,
+          changes: { from: order.status, to: toStatus, note },
+          actorUserId,
+        },
+        tx
+      );
+
+      log().info('order.status_changed', { orderId, from: order.status, to: toStatus });
+      return { orderId, status: toStatus };
+    },
+    { name: 'orders.advanceStatus' }
+  );
+}
+
+/**
+ * Releases stock held by unpaid orders whose reservation has lapsed.
+ *
+ * ── Why orders are cancelled rather than left pending ──────────────────────
+ * Once the hold is gone the order cannot be fulfilled at the stock it was
+ * promised, so leaving it `pending` would show the customer an order that
+ * will never ship. It is cancelled with a reason, and the history records it.
+ *
+ * ── Exactly-once release ───────────────────────────────────────────────────
+ * Each order is claimed with `FOR UPDATE SKIP LOCKED`, so two workers never
+ * take the same row. `releaseReservations` is itself idempotent — it only
+ * acts on reservations still `held` — so even a retried batch cannot return
+ * the same units twice. `reservation_expires_at` is cleared as the order is
+ * cancelled, so the row leaves the index entirely.
+ *
+ * Bounded batches: an unbounded sweep would hold locks across every expired
+ * order at once.
+ */
+export async function expireUnpaidOrders(
+  limit = 100
+): Promise<{ expired: number; releasedGroups: number }> {
+  return withTransaction(
+    async (tx) => {
+      const db = tx as unknown as ReturnType<typeof getDb>;
+
+      const due = await db
+        .select({
+          id: orders.id,
+          status: orders.status,
+          reservationGroupId: orders.reservationGroupId,
+        })
+        .from(orders)
+        .where(
+          and(
+            eq(orders.status, 'pending'),
+            eq(orders.paymentStatus, 'unpaid'),
+            sql`${orders.reservationExpiresAt} IS NOT NULL`,
+            sql`${orders.reservationExpiresAt} < now()`
+          )
+        )
+        .for('update', { skipLocked: true })
+        .limit(limit);
+
+      let releasedGroups = 0;
+
+      for (const order of due) {
+        if (order.reservationGroupId) {
+          await releaseReservations(order.reservationGroupId, 'reservation_expiry', tx);
+          releasedGroups += 1;
+        }
+
+        await db
+          .update(orders)
+          .set({
+            status: 'cancelled',
+            cancelledAt: new Date(),
+            reservationExpiresAt: null,
+            version: sql`${orders.version} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(eq(orders.id, order.id));
+
+        await db.insert(orderStatusHistory).values({
+          orderId: order.id,
+          fromStatus: order.status,
+          toStatus: 'cancelled',
+          note: 'Payment was not completed before the stock reservation expired.',
+          actorUserId: null,
+        });
+      }
+
+      if (due.length > 0) {
+        log().warn('orders.expired_unpaid', { expired: due.length, releasedGroups });
+      }
+
+      return { expired: due.length, releasedGroups };
+    },
+    { name: 'orders.expireUnpaid' }
   );
 }

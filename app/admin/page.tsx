@@ -1,183 +1,213 @@
-'use client';
-
+import type { Metadata } from 'next';
 import Link from 'next/link';
-import Image from 'next/image';
-import { ArrowUpRight, DollarSign, Mail, Package, ShoppingCart, TrendingUp } from 'lucide-react';
-import { useCatalog, useMail, useOrders } from '@/lib/store';
+import { ArrowUpRight } from 'lucide-react';
+import { requirePermissionPage } from '@/core/security/guards';
+import { PERMISSIONS } from '@/core/security/rbac';
+import { adminListOrders } from '@/modules/orders/repository';
+import { getInventorySummary } from '@/modules/inventory/repository';
+import { toNumericString } from '@/core/money';
 import { dateShort, money } from '@/lib/format';
 
-export default function AdminDashboard() {
-  const { products } = useCatalog();
-  const { orders } = useOrders();
-  const { outbox } = useMail();
+export const metadata: Metadata = { title: 'Overview' };
+export const dynamic = 'force-dynamic';
 
-  const revenue = orders
-    .filter((o) => o.status !== 'cancelled')
-    .reduce((n, o) => n + o.totals.total, 0);
-  const units = orders.reduce((n, o) => n + o.items.reduce((m, i) => m + i.qty, 0), 0);
-  const aov = orders.length ? revenue / orders.length : 0;
-  const lowStock = products.filter((p) => p.stock < 20).sort((a, b) => a.stock - b.stock).slice(0, 5);
+/**
+ * Admin overview.
+ *
+ * Rebuilt against the real services. The page this replaced read from
+ * `localStorage` and showed a seeded catalogue: it reported 22 products live
+ * and "no orders yet" on a database holding 10 products and a real pending
+ * order, and listed low stock for items the business does not sell. Staff
+ * reordering against those numbers would have been acting on fiction.
+ *
+ * Every figure below is a read. Where a figure is not yet computable — order
+ * revenue needs a payment integration before it means anything — the tile
+ * says so rather than printing a zero that looks like a fact.
+ */
+export default async function AdminOverviewPage() {
+  await requirePermissionPage(PERMISSIONS.ORDER_READ_ANY, '/admin');
 
-  const bestSellers = Object.entries(
-    orders.flatMap((o) => o.items).reduce<Record<string, number>>((acc, l) => {
-      acc[l.productId] = (acc[l.productId] ?? 0) + l.qty;
-      return acc;
-    }, {})
-  )
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 5);
+  const [orders, inventory] = await Promise.all([
+    adminListOrders({ page: 1, limit: 6 }),
+    getInventorySummary(),
+  ]);
 
-  const stats = [
-    { label: 'Revenue', value: money(revenue), icon: DollarSign, note: `${orders.length} order${orders.length === 1 ? '' : 's'}` },
-    { label: 'Units sold', value: String(units), icon: TrendingUp, note: 'Across all orders' },
-    { label: 'Average order', value: money(aov), icon: ShoppingCart, note: 'Per order value' },
-    { label: 'Products live', value: String(products.length), icon: Package, note: `${products.filter((p) => p.stock === 0).length} out of stock` },
-  ];
+  const recent = orders.items ?? [];
 
   return (
-    <>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="eyebrow">Overview</p>
-          <h1 className="mt-2 font-display text-[clamp(1.8rem,3.6vw,2.4rem)] font-semibold tracking-tight">Dashboard</h1>
-        </div>
-        <div className="flex gap-2.5">
-          <Link href="/admin/products/new" className="btn-primary btn-sm">Add product</Link>
-          <Link href="/admin/orders" className="btn-secondary btn-sm">Manage orders</Link>
-        </div>
+    <div className="space-y-8">
+      <header>
+        <p className="eyebrow mb-2">Overview</p>
+        <h1 className="font-display text-[28px] font-bold uppercase text-ink-bright">
+          Store at a glance
+        </h1>
+      </header>
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Tile
+          label="Orders"
+          value={String(orders.total ?? recent.length)}
+          note="All time"
+          href="/admin/orders"
+        />
+        <Tile
+          label="Awaiting payment"
+          value={String(recent.filter((o) => o.paymentStatus === 'unpaid').length)}
+          note="In the last 6"
+          href="/admin/orders?payment=unpaid"
+        />
+        <Tile
+          label="Tracked variants"
+          value={String(inventory.trackedVariants ?? 0)}
+          note={`${inventory.untrackedVariants ?? 0} never received`}
+          href="/admin/inventory"
+        />
+        <Tile
+          label="Low stock"
+          value={String(inventory.lowStock ?? 0)}
+          note="At or below reorder point"
+          href="/admin/inventory?lowOnly=1"
+          alert={(inventory.lowStock ?? 0) > 0}
+        />
       </div>
 
-      <div className="mt-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {stats.map((s) => (
-          <div key={s.label} className="card p-5">
-            <div className="flex items-start justify-between">
-              <p className="text-[12.5px] text-ink-muted">{s.label}</p>
-              <s.icon size={16} className="text-ink-muted" />
-            </div>
-            <p className="mt-3 font-display text-[28px] font-semibold leading-none">{s.value}</p>
-            <p className="mt-2 text-[12px] text-ink-muted">{s.note}</p>
-          </div>
-        ))}
-      </div>
+      {/* Revenue is deliberately absent: no payment provider is integrated, so
+          every order sits unpaid and any revenue figure would be a zero that
+          reads as a business fact rather than a missing integration. */}
+      <p className="border border-line bg-surface px-5 py-4 font-sans text-[13px] text-ink-dim">
+        Revenue is not reported yet. No payment provider is integrated, so every order
+        is <span className="text-ink-bright">unpaid</span> by definition — a revenue
+        tile here would show zero for a reason that has nothing to do with trading.
+      </p>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-3">
-        <section className="card p-6 lg:col-span-2">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-medium">Recent orders</h2>
-            <Link href="/admin/orders" className="inline-flex items-center gap-1 text-[12.5px] text-ink-muted hover:text-ink">
-              View all <ArrowUpRight size={13} />
-            </Link>
-          </div>
+      <section>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="font-display text-[18px] font-bold uppercase text-ink-bright">
+            Recent orders
+          </h2>
+          <Link
+            href="/admin/orders"
+            className="font-sans text-[12.5px] text-ink-dim hover:text-ink-bright"
+          >
+            View all
+          </Link>
+        </div>
 
-          {orders.length === 0 ? (
-            <p className="mt-6 text-[13.5px] text-ink-muted">
-              No orders yet. Place one from the storefront to see it land here, with its emails in the outbox.
-            </p>
-          ) : (
-            <div className="mt-5 overflow-x-auto">
-              <table className="w-full min-w-[520px] text-[13px]">
-                <thead>
-                  <tr className="border-b border-line text-left text-[12px] text-ink-muted">
-                    <th className="pb-2.5 font-medium">Order</th>
-                    <th className="pb-2.5 font-medium">Customer</th>
-                    <th className="pb-2.5 font-medium">Date</th>
-                    <th className="pb-2.5 font-medium">Status</th>
-                    <th className="pb-2.5 text-right font-medium">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {orders.slice(0, 6).map((o) => (
-                    <tr key={o.id}>
-                      <td className="py-3">
-                        <Link href={`/orders/${o.id}`} className="font-medium hover:underline">{o.id}</Link>
-                      </td>
-                      <td className="py-3 text-ink-muted">{o.address.fullName}</td>
-                      <td className="py-3 text-ink-muted">{dateShort(o.createdAt)}</td>
-                      <td className="py-3">
-                        <span className="rounded-full bg-ink/5 px-2.5 py-1 text-[11.5px] capitalize">{o.status}</span>
-                      </td>
-                      <td className="py-3 text-right">{money(o.totals.total)}</td>
-                    </tr>
+        {recent.length === 0 ? (
+          <p className="border border-line bg-surface px-5 py-10 text-center font-sans text-[13.5px] text-ink-dim">
+            No orders yet.
+          </p>
+        ) : (
+          <div className="overflow-x-auto border border-line bg-surface">
+            <table className="w-full min-w-[640px] text-left">
+              <thead>
+                <tr className="border-b border-line">
+                  {['Order', 'Placed', 'Customer', 'Status', 'Payment', 'Total'].map((h) => (
+                    <th
+                      key={h}
+                      className="px-4 py-3 font-sans text-[10.5px] font-medium uppercase tracking-label text-ink-faint"
+                    >
+                      {h}
+                    </th>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-
-        <section className="card p-6">
-          <h2 className="text-[15px] font-medium">Low stock</h2>
-          <ul className="mt-5 space-y-3.5">
-            {lowStock.map((p) => (
-              <li key={p.id} className="flex items-center gap-3">
-                <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-paper">
-                  <Image src={p.colors[0].image} alt={p.name} fill sizes="44px" className="object-contain p-1" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <Link href={`/admin/products/${p.id}`} className="block truncate text-[13px] font-medium hover:underline">
-                    {p.name}
-                  </Link>
-                  <p className="text-[12px] text-ink-muted">{p.subcategory}</p>
-                </div>
-                <span className={`shrink-0 text-[12.5px] ${p.stock < 15 ? 'text-sale' : 'text-ink-muted'}`}>
-                  {p.stock} left
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <section className="card p-6">
-          <h2 className="text-[15px] font-medium">Best sellers</h2>
-          {bestSellers.length === 0 ? (
-            <p className="mt-5 text-[13px] text-ink-muted">Nothing sold yet.</p>
-          ) : (
-            <ul className="mt-5 space-y-3.5">
-              {bestSellers.map(([id, qty]) => {
-                const p = products.find((x) => x.id === id);
-                if (!p) return null;
-                return (
-                  <li key={id} className="flex items-center gap-3">
-                    <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-paper">
-                      <Image src={p.colors[0].image} alt={p.name} fill sizes="44px" className="object-contain p-1" />
-                    </div>
-                    <p className="min-w-0 flex-1 truncate text-[13px] font-medium">{p.name}</p>
-                    <span className="shrink-0 text-[12.5px] text-ink-muted">{qty} sold</span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-
-        <section className="card p-6 lg:col-span-2">
-          <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-[15px] font-medium"><Mail size={15} /> Latest email</h2>
-            <Link href="/admin/emails" className="inline-flex items-center gap-1 text-[12.5px] text-ink-muted hover:text-ink">
-              Open outbox <ArrowUpRight size={13} />
-            </Link>
+                </tr>
+              </thead>
+              <tbody>
+                {recent.map((o) => (
+                  <tr key={o.orderNumber} className="border-b border-line-soft last:border-0">
+                    <td className="px-4 py-3">
+                      <Link
+                        href={`/admin/orders/${o.orderNumber}`}
+                        className="font-display text-[13.5px] font-bold text-ink-bright hover:text-red"
+                      >
+                        {o.orderNumber}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-3 font-sans text-[13px] text-ink-dim">
+                      {o.placedAt ? dateShort(o.placedAt) : '—'}
+                    </td>
+                    <td className="px-4 py-3 font-sans text-[13px] text-ink">
+                      {o.customerName ?? '—'}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="offer-chip">{o.status}</span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={
+                          o.paymentStatus === 'paid' ? 'offer-chip text-ink-bright' : 'flag'
+                        }
+                      >
+                        {o.paymentStatus}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 font-display text-[14px] font-bold text-ink-bright">
+                      {money(Number(toNumericString(o.grandTotal)), o.currency)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-          {outbox.length === 0 ? (
-            <p className="mt-5 text-[13.5px] text-ink-muted">
-              No email sent yet. Place an order or subscribe to the newsletter and the messages land here.
-            </p>
-          ) : (
-            <ul className="mt-5 divide-y divide-line">
-              {outbox.slice(0, 4).map((m) => (
-                <li key={m.id} className="flex items-center justify-between gap-4 py-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-[13.5px] font-medium">{m.subject}</p>
-                    <p className="truncate text-[12px] text-ink-muted">To {m.to} · {m.preheader}</p>
-                  </div>
-                  <span className="shrink-0 rounded-full bg-ink/5 px-2.5 py-1 text-[11px] capitalize">
-                    {m.kind.replace(/_/g, ' ')}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        )}
+      </section>
+
+      <section>
+        <h2 className="mb-3 font-display text-[18px] font-bold uppercase text-ink-bright">
+          Catalogue
+        </h2>
+        <div className="flex flex-wrap gap-2.5">
+          <Link href="/admin/products" className="btn-ghost btn-sm">
+            Products
+          </Link>
+          <Link href="/admin/products/new" className="btn-primary btn-sm">
+            Add a product
+          </Link>
+          <Link href="/admin/inventory" className="btn-ghost btn-sm">
+            Inventory
+          </Link>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function Tile({
+  label,
+  value,
+  note,
+  href,
+  alert = false,
+}: {
+  label: string;
+  value: string;
+  note: string;
+  href: string;
+  alert?: boolean;
+}) {
+  return (
+    <Link
+      href={href}
+      className="group border border-line bg-surface px-5 py-5 transition-colors hover:border-line-bright"
+    >
+      <div className="flex items-start justify-between">
+        <p className="font-sans text-[10.5px] font-medium uppercase tracking-label text-ink-faint">
+          {label}
+        </p>
+        <ArrowUpRight
+          size={14}
+          className="text-ink-faint transition-colors group-hover:text-ink-bright"
+        />
       </div>
-    </>
+      <p
+        className={[
+          'mt-3 font-display text-[34px] font-bold leading-none tabular-nums',
+          alert ? 'text-red' : 'text-ink-bright',
+        ].join(' ')}
+      >
+        {value}
+      </p>
+      <p className="mt-1.5 font-sans text-[12px] text-ink-dim">{note}</p>
+    </Link>
   );
 }

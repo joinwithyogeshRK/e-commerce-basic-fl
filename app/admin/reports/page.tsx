@@ -8,7 +8,7 @@ export default function Page() {
     <RouteSkeleton
       area="Admin"
       title="Reports"
-      description="Revenue, commission and settlement reports."
+      description="Revenue, best-selling products and stock reports."
       dependsOn={['Reporting read models']}
     />
   );

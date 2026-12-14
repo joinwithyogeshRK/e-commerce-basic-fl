@@ -1,4 +1,3 @@
-import { cookies } from 'next/headers';
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { failure, success } from './api-response';
@@ -30,6 +29,16 @@ export type RouteContext<TBody, TQuery, TParams> = {
   params: TParams;
   principal: SessionPrincipal | null;
   requestId: string;
+  /**
+   * Response headers the handler wants set — `Set-Cookie`, principally.
+   *
+   * Handlers cannot reach the Response object, and `cookies()` from
+   * `next/headers` throws outside a request scope, which makes any handler
+   * that calls it impossible to invoke from a test. Collecting headers here
+   * keeps cookie-setting in the one place that builds the response, and
+   * keeps handlers callable directly.
+   */
+  setHeader: (name: string, value: string) => void;
 };
 
 type Schemas<TBody, TQuery, TParams> = {
@@ -80,8 +89,12 @@ export function route<TBody = undefined, TQuery = undefined, TParams = undefined
         /* ---------- authentication ---------- */
         let principal: SessionPrincipal | null = null;
         if (options.auth && options.auth !== 'none') {
-          const jar = await cookies();
-          principal = await resolveSession(jar.get(SESSION_COOKIE)?.value);
+          // Read from the request rather than `cookies()` from next/headers.
+          // Both see the same cookie, but `cookies()` requires Next's dynamic
+          // request scope, which makes a route handler impossible to invoke
+          // from a test — and an authorisation path that cannot be tested is
+          // the last place to accept that trade.
+          principal = await resolveSession(req.cookies.get(SESSION_COOKIE)?.value);
           if (options.auth === 'required' && !principal) throw AppError.unauthenticated();
         }
 
@@ -114,6 +127,10 @@ export function route<TBody = undefined, TQuery = undefined, TParams = undefined
         const query = parse(options.schemas?.query, rawQuery, 'query') as TQuery;
         const params = parse(options.schemas?.params, rawParams, 'params') as TParams;
 
+        // Collected during the handler, merged into the response below.
+        // Multiple Set-Cookie values are preserved as separate entries.
+        const extraHeaders: [string, string][] = [];
+
         const ctx: RouteContext<TBody, TQuery, TParams> = {
           req,
           body,
@@ -121,6 +138,7 @@ export function route<TBody = undefined, TQuery = undefined, TParams = undefined
           params,
           principal,
           requestId,
+          setHeader: (name, value) => extraHeaders.push([name, value]),
         };
 
         /* ---------- execution (optionally idempotent) ---------- */
@@ -158,10 +176,16 @@ export function route<TBody = undefined, TQuery = undefined, TParams = undefined
           replayed,
         });
 
-        return success(result, {
+        const response = success(result, {
           status: options.status ?? 200,
           headers: { ...rlHeaders, 'x-request-id': requestId, ...(replayed ? { 'idempotent-replay': 'true' } : {}) },
         });
+
+        // `append`, not `set`: a request may legitimately set more than one
+        // cookie, and `set` would silently keep only the last.
+        for (const [name, value] of extraHeaders) response.headers.append(name, value);
+
+        return response;
       } catch (e) {
         const appError = toAppError(e);
         const url = new URL(req.url);

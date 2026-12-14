@@ -157,7 +157,6 @@ export const auditLogs = pgTable(
     id: primaryId(),
     actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
     actorRole: varchar('actor_role', { length: 64 }),
-    sellerId: uuid('seller_id'),
     action: varchar('action', { length: 120 }).notNull(),
     resourceType: varchar('resource_type', { length: 64 }).notNull(),
     resourceId: uuid('resource_id'),

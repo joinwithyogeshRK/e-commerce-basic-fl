@@ -13,7 +13,6 @@ export type RequestContext = {
   requestId: string;
   correlationId: string;
   userId?: string;
-  sellerId?: string;
   ip?: string;
   userAgent?: string;
   startedAt: number;

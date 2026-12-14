@@ -44,17 +44,5 @@ export async function requirePermissionPage(
   return principal;
 }
 
-/**
- * Seller area guard. Returns the seller accounts this principal may act on;
- * every query in the seller area must be filtered by one of them.
- */
-export async function requireSellerContext(
-  returnTo: string
-): Promise<{ principal: SessionPrincipal; sellerIds: string[] }> {
-  const principal = await requireUser(returnTo);
-  if (principal.sellerIds.length === 0) redirect('/seller/onboarding');
-  return { principal, sellerIds: principal.sellerIds };
-}
-
 /** True when the database is not configured — used to degrade honestly. */
 export const isDatabaseConfigured = (): boolean => Boolean(env.DATABASE_URL);

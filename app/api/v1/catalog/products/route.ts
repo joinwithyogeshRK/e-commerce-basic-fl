@@ -1,53 +1,32 @@
-import { z } from 'zod';
 import { route } from '@/core/http/handler';
 import { POLICIES } from '@/core/security/rate-limit';
 import { listProducts } from '@/modules/catalog/repository';
-import { toNumericString } from '@/core/money';
+import { serializeProductCard } from '@/modules/catalog/serializers';
+import { productListQuerySchema, type ProductListQuery } from '@/modules/catalog/validation';
 
 export const runtime = 'nodejs';
 
-const querySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(60).default(24),
-  cursor: z.string().max(200).optional(),
-  brandId: z.string().uuid().optional(),
-  sellerId: z.string().uuid().optional(),
-});
-
-type Query = z.infer<typeof querySchema>;
-
 /**
- * Public catalogue listing.
+ * Public product listing.
  *
- * Read-only, anonymous, keyset-paginated. Money is serialised as a decimal
- * string, never a JSON float — `1999.00` survives a round trip, `1999.0` in
- * IEEE-754 may not.
+ * Anonymous, read-only, keyset-paginated. The repository scopes every row to
+ * `status = 'active' AND deleted_at IS NULL`, so a draft cannot be reached
+ * through this endpoint by any combination of filters.
  */
-export const GET = route<undefined, Query>(
-  { auth: 'optional', rateLimit: POLICIES.readApi, schemas: { query: querySchema } },
+export const GET = route<undefined, ProductListQuery>(
+  {
+    auth: 'none',
+    rateLimit: POLICIES.readApi,
+    schemas: { query: productListQuerySchema },
+  },
   async ({ query }) => {
-    const result = await listProducts({
-      limit: query.limit,
-      cursor: query.cursor ?? null,
-      brandId: query.brandId,
-      sellerId: query.sellerId,
-    });
-
+    const result = await listProducts(query);
     return {
-      items: result.items.map((p) => ({
-        id: p.id,
-        slug: p.slug,
-        title: p.title,
-        brand: p.brandName,
-        priceFrom: p.minPrice === null ? null : toNumericString(p.minPrice),
-        priceTo: p.maxPrice === null ? null : toNumericString(p.maxPrice),
-        currency: p.currency,
-        rating: p.ratingCount > 0 ? p.ratingAverageBps / 100 : null,
-        ratingCount: p.ratingCount,
-      })),
+      items: result.items.map(serializeProductCard),
       pagination: {
         limit: query.limit,
         nextCursor: result.nextCursor,
-        hasMore: result.hasMore,
+        hasMore: result.nextCursor !== null,
       },
     };
   }

@@ -1,0 +1,149 @@
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { getDb, type Executor } from '@/core/db/client';
+import { products } from './schema';
+import { listProducts, type ProductCard, type ProductListResult } from './repository';
+import type { ProductListQuery } from './validation';
+
+/**
+ * Catalogue search.
+ *
+ * Postgres only — no Elasticsearch, no Algolia. At this catalogue's size the
+ * GIN index answers a query in single-digit milliseconds, and an external
+ * search service would add a second datastore to keep in sync, a new failure
+ * mode and a monthly bill for a problem the database already solves. The
+ * decision is recorded in docs/ARCHITECTURE.md §19 with the signals that
+ * would justify revisiting it.
+ *
+ * Two passes, in order:
+ *
+ *  1. Full text (`websearch_to_tsquery` on the `english` config). Handles
+ *     phrases, negation and plurals, and ranks by field weight.
+ *  2. Trigram similarity on the title, only when the first pass returns
+ *     nothing. This is the typo path: "linnen shrit" has no lexeme in common
+ *     with "Linen Shirt" and full text cannot match it at any rank.
+ *
+ * The fallback is second, not blended, because similarity scores and ts_rank
+ * are not comparable — merging them produces an order that means nothing.
+ */
+
+const TRIGRAM_THRESHOLD = 0.3;
+
+export type SearchResult = ProductListResult & {
+  /** How the returned items were found; drives "showing results for…" copy. */
+  strategy: 'full_text' | 'fuzzy' | 'none';
+};
+
+export async function searchProducts(
+  query: ProductListQuery,
+  exec: Executor = getDb()
+): Promise<SearchResult> {
+  if (!query.q) {
+    const result = await listProducts(query, exec);
+    return { ...result, strategy: 'none' };
+  }
+
+  const primary = await listProducts(query, exec);
+  if (primary.items.length > 0) return { ...primary, strategy: 'full_text' };
+
+  // Only the first page falls back. Paging deeper into an empty full-text
+  // result has no meaningful cursor, and re-running the fuzzy pass per page
+  // would re-rank rows the caller has already seen.
+  if (query.cursor) return { ...primary, strategy: 'none' };
+
+  const fuzzy = await fuzzySearch(query.q, query.limit, exec);
+  return {
+    items: fuzzy,
+    nextCursor: null,
+    strategy: fuzzy.length > 0 ? 'fuzzy' : 'none',
+  };
+}
+
+/**
+ * Trigram similarity over product titles.
+ *
+ * `%` uses the GIN trigram index; `similarity()` in the ORDER BY does not,
+ * but it only ranks the already-narrowed candidate set.
+ */
+async function fuzzySearch(
+  term: string,
+  limit: number,
+  exec: Executor
+): Promise<ProductCard[]> {
+  const d = exec as ReturnType<typeof getDb>;
+
+  const rows = await d.execute(sql`
+    select
+      p.id, p.slug, p.title, p.short_description as "shortDescription",
+      p.product_type as "productType", p.min_price as "minPrice",
+      p.max_price as "maxPrice", p.currency, p.on_sale as "onSale",
+      p.created_at as "createdAt",
+      (select i.url from product_images i where i.product_id = p.id
+        order by i.is_primary desc, i.position asc, i.id asc limit 1) as "primaryImageUrl",
+      (select i.alt from product_images i where i.product_id = p.id
+        order by i.is_primary desc, i.position asc, i.id asc limit 1) as "primaryImageAlt",
+      (select min(v.compare_at_price) from product_variants v
+        where v.product_id = p.id and v.is_active = true and v.deleted_at is null
+          and v.compare_at_price is not null) as "compareAtPrice",
+      similarity(p.title, ${term}) as score
+    from products p
+    where p.status = 'active' and p.deleted_at is null
+      and similarity(p.title, ${term}) > ${TRIGRAM_THRESHOLD}
+    order by score desc, p.id asc
+    limit ${limit}
+  `);
+
+  const list = (Array.isArray(rows) ? rows : (rows as { rows: unknown[] }).rows) ?? [];
+
+  return (list as Record<string, unknown>[]).map((r) => ({
+    id: r.id as string,
+    slug: r.slug as string,
+    title: r.title as string,
+    shortDescription: (r.shortDescription as string | null) ?? null,
+    productType: r.productType as string,
+    minPrice: r.minPrice == null ? null : (Math.round(Number(r.minPrice) * 100) as ProductCard['minPrice']),
+    maxPrice: r.maxPrice == null ? null : (Math.round(Number(r.maxPrice) * 100) as ProductCard['maxPrice']),
+    compareAtPrice:
+      r.compareAtPrice == null
+        ? null
+        : (Math.round(Number(r.compareAtPrice) * 100) as ProductCard['compareAtPrice']),
+    currency: r.currency as string,
+    onSale: Boolean(r.onSale),
+    primaryImageUrl: (r.primaryImageUrl as string | null) ?? null,
+    primaryImageAlt: (r.primaryImageAlt as string | null) ?? null,
+    createdAt: new Date(r.createdAt as string),
+  }));
+}
+
+/**
+ * Type-ahead suggestions.
+ *
+ * Titles only, prefix-matched, live products only. Deliberately not the same
+ * code path as search: a suggestion list must be fast and predictable, and
+ * ranking it by relevance makes it jump around as the shopper types.
+ */
+export async function suggestProducts(
+  term: string,
+  limit = 8,
+  exec: Executor = getDb()
+): Promise<{ slug: string; title: string }[]> {
+  const d = exec as ReturnType<typeof getDb>;
+  const trimmed = term.trim();
+  if (trimmed.length < 2) return [];
+
+  // `%` and `_` are LIKE wildcards; escaping them keeps a typed "%" a literal
+  // percent rather than a match-everything scan.
+  const escaped = trimmed.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+  return d
+    .select({ slug: products.slug, title: products.title })
+    .from(products)
+    .where(
+      and(
+        eq(products.status, 'active'),
+        isNull(products.deletedAt),
+        sql`${products.title} ilike ${escaped + '%'} escape '\\'`
+      )
+    )
+    .orderBy(desc(products.onSale), products.title)
+    .limit(limit);
+}

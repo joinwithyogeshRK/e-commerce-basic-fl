@@ -8,7 +8,7 @@ export default function Page() {
     <RouteSkeleton
       area="Admin"
       title="Platform settings"
-      description="Tax rates, commission defaults, feature flags."
+      description="Tax rates, store defaults, feature flags."
       dependsOn={['Settings store']}
     />
   );

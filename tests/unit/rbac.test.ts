@@ -6,7 +6,6 @@ import {
   can,
   requireOwnership,
   requirePermission,
-  requireSellerAccess,
 } from '@/core/security/rbac';
 import type { SessionPrincipal } from '@/core/security/session';
 
@@ -18,7 +17,6 @@ const principal = (over: Partial<SessionPrincipal> = {}): SessionPrincipal => ({
   status: 'active',
   roles: [ROLES.CUSTOMER],
   permissions: new Set<string>(),
-  sellerIds: [],
   ...over,
 });
 
@@ -33,15 +31,16 @@ describe('authorisation', () => {
     expect(() => requirePermission(p, PERMISSIONS.ORDER_READ_ANY)).toThrow(/Missing permission/);
   });
 
-  it('isolates sellers from each other', () => {
-    const seller = principal({ sellerIds: ['seller-a'] });
-    expect(() => requireSellerAccess(seller, 'seller-a')).not.toThrow();
-    expect(() => requireSellerAccess(seller, 'seller-b')).toThrow(/another seller/);
-  });
-
-  it('lets a platform-wide permission cross seller boundaries explicitly', () => {
-    const admin = principal({ permissions: new Set([PERMISSIONS.ORDER_READ_ANY]) });
-    expect(() => requireSellerAccess(admin, 'any-seller')).not.toThrow();
+  it('gives a catalog manager no user, order or settings permission', () => {
+    const perms = new Set<string>(ROLE_PERMISSIONS[ROLES.CATALOG_MANAGER]);
+    expect(perms.has(PERMISSIONS.PRODUCT_WRITE)).toBe(true);
+    expect(perms.has(PERMISSIONS.PRODUCT_PUBLISH)).toBe(true);
+    // Narrow by design: catalogue staff are not administrators.
+    expect(perms.has(PERMISSIONS.USER_READ_ANY)).toBe(false);
+    expect(perms.has(PERMISSIONS.USER_WRITE_ANY)).toBe(false);
+    expect(perms.has(PERMISSIONS.ORDER_READ_ANY)).toBe(false);
+    expect(perms.has(PERMISSIONS.SETTINGS_WRITE)).toBe(false);
+    expect(perms.has(PERMISSIONS.PRODUCT_DELETE)).toBe(false);
   });
 
   it('returns 404, not 403, when a customer probes another customer id', () => {
@@ -61,20 +60,12 @@ describe('authorisation', () => {
     for (const admin of [
       PERMISSIONS.USER_WRITE_ANY,
       PERMISSIONS.ORDER_READ_ANY,
-      PERMISSIONS.PRODUCT_WRITE_ANY,
+      PERMISSIONS.PRODUCT_WRITE,
       PERMISSIONS.SETTINGS_WRITE,
       PERMISSIONS.AUDIT_READ,
     ]) {
       expect(customerPerms.has(admin)).toBe(false);
     }
-  });
-
-  it('gives a seller no cross-tenant or platform permission', () => {
-    const sellerPerms = new Set<string>(ROLE_PERMISSIONS[ROLES.SELLER]);
-    expect(sellerPerms.has(PERMISSIONS.PRODUCT_WRITE_ANY)).toBe(false);
-    expect(sellerPerms.has(PERMISSIONS.ORDER_READ_ANY)).toBe(false);
-    expect(sellerPerms.has(PERMISSIONS.INVENTORY_WRITE_ANY)).toBe(false);
-    expect(sellerPerms.has(PERMISSIONS.USER_READ_ANY)).toBe(false);
   });
 
   it('grants super_admin every declared permission', () => {

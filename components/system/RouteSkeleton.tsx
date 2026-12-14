@@ -15,7 +15,7 @@ export default function RouteSkeleton({
   dependsOn = [],
 }: {
   title: string;
-  area: 'Storefront' | 'Account' | 'Checkout' | 'Seller' | 'Admin' | 'Auth';
+  area: 'Storefront' | 'Account' | 'Checkout' | 'Admin' | 'Auth';
   description: string;
   dependsOn?: string[];
 }) {

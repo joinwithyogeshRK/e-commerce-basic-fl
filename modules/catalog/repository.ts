@@ -1,157 +1,786 @@
-import { and, desc, eq, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { getDb, type Executor } from '@/core/db/client';
-import { brands, products, productVariants } from './schema';
-import type { Minor } from '@/core/money';
+import { toNumericString, type Minor } from '@/core/money';
+import {
+  brands,
+  categories,
+  collectionProducts,
+  collections,
+  productAttributes,
+  productAttributeValues,
+  productCategories,
+  productImages,
+  productVariants,
+  products,
+} from './schema';
+import { decodeCursor, encodeCursor, takePage, type Cursor } from './cursor';
+import type { AdminProductListQuery, ProductListQuery } from './validation';
 
 /**
- * Catalog read repository.
+ * Catalogue reads.
  *
- * Repositories own SQL and return plain data. Services call them; route
- * handlers and components never build queries. That boundary is what keeps a
- * query from being written twice in two slightly different, slightly wrong
- * ways.
- *
- * Pagination is keyset, not OFFSET. `OFFSET 50000` makes Postgres walk and
- * discard 50,000 rows on every request, so deep pages get slower the further
- * a crawler goes. A cursor on (created_at, id) is an index seek regardless of
- * depth, and it does not skip or duplicate rows when the catalogue changes
- * between pages.
+ * Every function here is server-only; nothing in this file is importable from
+ * a client component and no database handle is ever serialised to the
+ * browser. Storefront reads are additionally scoped to live rows — the
+ * `liveProduct()` predicate below is the single definition of "a customer may
+ * see this", so a draft cannot leak through a listing, a search result, a
+ * collection or a sitemap by anyone forgetting a WHERE clause.
  */
 
-export type ProductListItem = {
+const db = () => getDb();
+
+/**
+ * The one definition of storefront visibility.
+ *
+ * Exported so the cart and wishlist apply the identical rule: a product a
+ * customer cannot see must also be a product they cannot add.
+ */
+export const liveProduct = () => and(eq(products.status, 'active'), isNull(products.deletedAt));
+
+export const liveVariant = () =>
+  and(eq(productVariants.isActive, true), isNull(productVariants.deletedAt));
+
+export type ProductCard = {
   id: string;
   slug: string;
   title: string;
-  brandName: string | null;
+  shortDescription: string | null;
+  productType: string;
   minPrice: Minor | null;
   maxPrice: Minor | null;
+  compareAtPrice: Minor | null;
   currency: string;
-  ratingAverageBps: number;
-  ratingCount: number;
+  onSale: boolean;
+  primaryImageUrl: string | null;
+  primaryImageAlt: string | null;
   createdAt: Date;
 };
 
-export type ListProductsParams = {
-  limit: number;
-  cursor?: string | null;
-  categoryId?: string;
-  brandId?: string;
-  sellerId?: string;
-  sort?: 'newest' | 'price_asc' | 'price_desc' | 'rating';
+const cardColumns = {
+  id: products.id,
+  slug: products.slug,
+  title: products.title,
+  shortDescription: products.shortDescription,
+  productType: products.productType,
+  minPrice: products.minPrice,
+  maxPrice: products.maxPrice,
+  currency: products.currency,
+  onSale: products.onSale,
+  createdAt: products.createdAt,
 };
 
-export function encodeCursor(row: { createdAt: Date; id: string }): string {
-  return Buffer.from(`${row.createdAt.toISOString()}|${row.id}`).toString('base64url');
-}
+/**
+ * Primary image, resolved in the same round trip.
+ *
+ * A lateral subquery rather than a second query per product: N+1 on a 24-item
+ * grid is 24 avoidable round trips, and a plain LEFT JOIN on images would
+ * multiply rows before the limit is applied.
+ */
+const primaryImage = sql<string | null>`(
+  select i.url from ${productImages} i
+  where i.product_id = ${products}.id
+  order by i.is_primary desc, i.position asc, i.id asc
+  limit 1
+)`;
 
-export function decodeCursor(cursor: string): { createdAt: Date; id: string } | null {
-  try {
-    const [iso, id] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
-    const createdAt = new Date(iso);
-    if (Number.isNaN(createdAt.getTime()) || !id) return null;
-    return { createdAt, id };
-  } catch {
-    return null;
-  }
-}
+const primaryImageAlt = sql<string | null>`(
+  select i.alt from ${productImages} i
+  where i.product_id = ${products}.id
+  order by i.is_primary desc, i.position asc, i.id asc
+  limit 1
+)`;
 
-export async function listProducts(
-  params: ListProductsParams,
-  exec: Executor = getDb()
-): Promise<{ items: ProductListItem[]; nextCursor: string | null; hasMore: boolean }> {
-  const db = exec as ReturnType<typeof getDb>;
+/**
+ * Lowest compare-at among active variants — the "was" price on a card.
+ * Null when nothing is discounted.
+ */
+const cardCompareAt = sql<string | null>`(
+  select min(v.compare_at_price) from ${productVariants} v
+  where v.product_id = ${products}.id
+    and v.is_active = true and v.deleted_at is null
+    and v.compare_at_price is not null
+)`;
 
-  const conditions: (SQL | undefined)[] = [
-    eq(products.status, 'active'),
-    isNull(products.deletedAt),
-  ];
-
-  if (params.brandId) conditions.push(eq(products.brandId, params.brandId));
-  if (params.sellerId) conditions.push(eq(products.sellerId, params.sellerId));
-
-  // Keyset predicate: strictly "older than" the cursor, tie-broken by id so
-  // products sharing a timestamp are neither skipped nor repeated.
-  if (params.cursor) {
-    const c = decodeCursor(params.cursor);
-    if (c) {
-      conditions.push(
-        or(
-          lt(products.createdAt, c.createdAt),
-          and(eq(products.createdAt, c.createdAt), lt(products.id, c.id))
-        )
-      );
-    }
-  }
-
-  // Fetch one extra row to determine hasMore without a second COUNT query.
-  const rows = await db
-    .select({
-      id: products.id,
-      slug: products.slug,
-      title: products.title,
-      brandName: brands.name,
-      minPrice: products.minPrice,
-      maxPrice: products.maxPrice,
-      currency: products.currency,
-      ratingAverageBps: products.ratingAverageBps,
-      ratingCount: products.ratingCount,
-      createdAt: products.createdAt,
-    })
-    .from(products)
-    .leftJoin(brands, eq(brands.id, products.brandId))
-    .where(and(...conditions.filter(Boolean)))
-    .orderBy(desc(products.createdAt), desc(products.id))
-    .limit(params.limit + 1);
-
-  const hasMore = rows.length > params.limit;
-  const items = hasMore ? rows.slice(0, params.limit) : rows;
-
+function toCard(row: Record<string, unknown>): ProductCard {
   return {
-    items,
-    hasMore,
-    nextCursor: hasMore && items.length ? encodeCursor(items[items.length - 1]) : null,
+    id: row.id as string,
+    slug: row.slug as string,
+    title: row.title as string,
+    shortDescription: (row.shortDescription as string | null) ?? null,
+    productType: row.productType as string,
+    minPrice: (row.minPrice as Minor | null) ?? null,
+    maxPrice: (row.maxPrice as Minor | null) ?? null,
+    compareAtPrice:
+      row.compareAtPrice == null ? null : (Math.round(Number(row.compareAtPrice) * 100) as Minor),
+    currency: row.currency as string,
+    onSale: Boolean(row.onSale),
+    primaryImageUrl: (row.primaryImageUrl as string | null) ?? null,
+    primaryImageAlt: (row.primaryImageAlt as string | null) ?? null,
+    createdAt: row.createdAt as Date,
   };
 }
 
-/**
- * Product detail with its variants in ONE round trip.
- *
- * Fetching variants in a loop over products is the N+1 pattern that turns a
- * 20-product page into 21 queries; the aggregate below keeps it at one.
- */
-export async function getProductBySlug(slug: string, exec: Executor = getDb()) {
-  const db = exec as ReturnType<typeof getDb>;
+/* ------------------------------------------------------------------ *
+ *  Product listing
+ * ------------------------------------------------------------------ */
 
-  const [row] = await db
+export type ProductListResult = {
+  items: ProductCard[];
+  nextCursor: string | null;
+};
+
+/**
+ * Builds the keyset predicate for the requested sort order.
+ *
+ * Each sort pairs its key with `products.id` as a tie-breaker so the ordering
+ * is total. Without that, rows sharing a price (very common) have no stable
+ * order and pagination can repeat or skip them.
+ */
+function keysetPredicate(sort: ProductListQuery['sort'], cursor: Cursor | null): SQL | undefined {
+  if (!cursor) return undefined;
+
+  switch (sort) {
+    case 'price_asc': {
+      const k = cursor.k == null ? null : sql`${String(cursor.k)}::numeric`;
+      if (k === null) return sql`${products}.id > ${cursor.id}`;
+      return or(
+        sql`${products.minPrice} > ${k}`,
+        and(sql`${products.minPrice} = ${k}`, sql`${products}.id > ${cursor.id}`)
+      );
+    }
+    case 'price_desc': {
+      const k = cursor.k == null ? null : sql`${String(cursor.k)}::numeric`;
+      if (k === null) return sql`${products}.id > ${cursor.id}`;
+      return or(
+        sql`${products.minPrice} < ${k}`,
+        and(sql`${products.minPrice} = ${k}`, sql`${products}.id > ${cursor.id}`)
+      );
+    }
+    case 'relevance':
+      // Relevance is not a stored column, so it has no stable keyset. The
+      // search path pages on id within a fixed candidate set instead.
+      return sql`${products}.id > ${cursor.id}`;
+    case 'newest':
+    default: {
+      const k = cursor.k == null ? null : sql`${String(cursor.k)}::timestamptz`;
+      if (k === null) return sql`${products}.id < ${cursor.id}`;
+      return or(
+        sql`${products.createdAt} < ${k}`,
+        and(sql`${products.createdAt} = ${k}`, sql`${products}.id < ${cursor.id}`)
+      );
+    }
+  }
+}
+
+function orderBy(sort: ProductListQuery['sort'], hasQuery: boolean): SQL[] {
+  switch (sort) {
+    case 'price_asc':
+      return [asc(products.minPrice), asc(products.id)];
+    case 'price_desc':
+      return [desc(products.minPrice), asc(products.id)];
+    case 'relevance':
+      return hasQuery
+        ? [desc(sql`ts_rank(${products.searchVector}, websearch_to_tsquery('english', ${''}))`), asc(products.id)]
+        : [desc(products.createdAt), desc(products.id)];
+    case 'newest':
+    default:
+      return [desc(products.createdAt), desc(products.id)];
+  }
+}
+
+function cursorKeyFor(sort: ProductListQuery['sort'], card: ProductCard): string | number | null {
+  switch (sort) {
+    case 'price_asc':
+    case 'price_desc':
+      return card.minPrice == null ? null : toNumericString(card.minPrice);
+    case 'relevance':
+      return null;
+    case 'newest':
+    default:
+      return card.createdAt.toISOString();
+  }
+}
+
+/**
+ * Resolves a category slug to the subtree it covers.
+ *
+ * Browsing "Men" must show everything beneath it, so the filter matches the
+ * category and every descendant via a prefix scan on the materialised `path`
+ * — one indexed range read instead of a recursive CTE per request.
+ */
+async function categorySubtreeIds(slug: string, exec: Executor): Promise<string[]> {
+  const d = exec as ReturnType<typeof getDb>;
+  const [root] = await d
+    .select({ id: categories.id, path: categories.path })
+    .from(categories)
+    .where(and(eq(categories.slug, slug), eq(categories.isActive, true), isNull(categories.deletedAt)))
+    .limit(1);
+
+  if (!root) return [];
+
+  const rows = await d
+    .select({ id: categories.id })
+    .from(categories)
+    .where(
+      and(
+        or(eq(categories.id, root.id), sql`${categories.path} like ${root.path + '/%'}`),
+        eq(categories.isActive, true),
+        isNull(categories.deletedAt)
+      )
+    );
+
+  return rows.map((r) => r.id);
+}
+
+export async function listProducts(
+  query: ProductListQuery,
+  exec: Executor = db()
+): Promise<ProductListResult> {
+  const d = exec as ReturnType<typeof getDb>;
+  const cursor = decodeCursor(query.cursor);
+  const where: (SQL | undefined)[] = [liveProduct()];
+
+  if (query.type) where.push(eq(products.productType, query.type));
+  if (query.onSale) where.push(eq(products.onSale, true));
+
+  if (query.minPrice) where.push(gte(products.minPrice, sql`${query.minPrice}::numeric`));
+  if (query.maxPrice) where.push(lte(products.minPrice, sql`${query.maxPrice}::numeric`));
+
+  if (query.category) {
+    const ids = await categorySubtreeIds(query.category, d);
+    if (ids.length === 0) return { items: [], nextCursor: null };
+    where.push(
+      sql`exists (select 1 from ${productCategories} pc
+                  where pc.product_id = ${products}.id
+                    and pc.category_id in ${ids})`
+    );
+  }
+
+  if (query.collection) {
+    where.push(
+      sql`exists (select 1 from ${collectionProducts} cp
+                  join ${collections} c on c.id = cp.collection_id
+                  where cp.product_id = ${products}.id
+                    and c.slug = ${query.collection}
+                    and c.is_active = true
+                    and c.deleted_at is null)`
+    );
+  }
+
+  // Attribute filters are conjunctive: "cotton AND slim fit" must narrow,
+  // not widen. One EXISTS per requested value expresses that directly.
+  for (const valueId of query.attributeValues ?? []) {
+    where.push(
+      sql`exists (select 1 from ${productAttributeValues} pav
+                  where pav.product_id = ${products}.id and pav.id = ${valueId})`
+    );
+  }
+
+  if (query.q) {
+    where.push(
+      sql`${products.searchVector} @@ websearch_to_tsquery('english', ${query.q})`
+    );
+  }
+
+  const keyset = keysetPredicate(query.sort, cursor);
+  if (keyset) where.push(keyset);
+
+  const order =
+    query.sort === 'relevance' && query.q
+      ? [
+          desc(sql`ts_rank(${products.searchVector}, websearch_to_tsquery('english', ${query.q}))`),
+          asc(products.id),
+        ]
+      : orderBy(query.sort, Boolean(query.q));
+
+  const rows = await d
+    .select({
+      ...cardColumns,
+      primaryImageUrl: primaryImage,
+      primaryImageAlt: primaryImageAlt,
+      compareAtPrice: cardCompareAt,
+    })
+    .from(products)
+    .where(and(...where.filter(Boolean)))
+    .orderBy(...order)
+    .limit(query.limit + 1);
+
+  const { items, hasMore } = takePage(rows.map(toCard), query.limit);
+  const last = items[items.length - 1];
+
+  return {
+    items,
+    nextCursor:
+      hasMore && last ? encodeCursor({ k: cursorKeyFor(query.sort, last), id: last.id }) : null,
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ *  Product detail
+ * ------------------------------------------------------------------ */
+
+export type ProductDetail = Awaited<ReturnType<typeof getProductBySlug>>;
+
+/**
+ * Full PDP payload.
+ *
+ * `includeUnpublished` exists for the admin preview path only. It defaults to
+ * false, so the storefront cannot accidentally render a draft: a caller must
+ * ask for it, and every route that does is permission-gated.
+ */
+export async function getProductBySlug(
+  slug: string,
+  options: { includeUnpublished?: boolean } = {},
+  exec: Executor = db()
+) {
+  const d = exec as ReturnType<typeof getDb>;
+
+  const visibility = options.includeUnpublished ? isNull(products.deletedAt) : liveProduct();
+
+  const [product] = await d
     .select({
       id: products.id,
       slug: products.slug,
       title: products.title,
+      shortDescription: products.shortDescription,
       description: products.description,
-      sellerId: products.sellerId,
-      brandName: brands.name,
+      status: products.status,
+      productType: products.productType,
+      minPrice: products.minPrice,
+      maxPrice: products.maxPrice,
       currency: products.currency,
+      onSale: products.onSale,
+      seoTitle: products.seoTitle,
+      seoDescription: products.seoDescription,
       ratingAverageBps: products.ratingAverageBps,
       ratingCount: products.ratingCount,
-      variants: sql<
-        Array<{ id: string; sku: string; price: string; options: Record<string, string> }>
-      >`COALESCE(
-        (
-          SELECT json_agg(json_build_object(
-                   'id', v.id, 'sku', v.sku, 'price', v.price, 'options', v.options
-                 ) ORDER BY v.position, v.created_at)
-            FROM ${productVariants} v
-           WHERE v.product_id = ${products.id}
-             AND v.is_active = true
-             AND v.deleted_at IS NULL
-        ), '[]'::json)`,
+      version: products.version,
+      publishedAt: products.publishedAt,
+      createdAt: products.createdAt,
+      updatedAt: products.updatedAt,
+      brandName: brands.name,
+      brandSlug: brands.slug,
     })
     .from(products)
     .leftJoin(brands, eq(brands.id, products.brandId))
-    .where(
-      and(eq(products.slug, slug), eq(products.status, 'active'), isNull(products.deletedAt))
-    )
+    .where(and(eq(products.slug, slug), visibility))
     .limit(1);
 
+  if (!product) return null;
+
+  const variantVisibility = options.includeUnpublished
+    ? isNull(productVariants.deletedAt)
+    : liveVariant();
+
+  const [variants, images, cats, attributes] = await Promise.all([
+    d
+      .select({
+        id: productVariants.id,
+        sku: productVariants.sku,
+        title: productVariants.title,
+        price: productVariants.price,
+        compareAtPrice: productVariants.compareAtPrice,
+        currency: productVariants.currency,
+        options: productVariants.options,
+        weightGrams: productVariants.weightGrams,
+        isActive: productVariants.isActive,
+        position: productVariants.position,
+        version: productVariants.version,
+      })
+      .from(productVariants)
+      .where(and(eq(productVariants.productId, product.id), variantVisibility))
+      .orderBy(asc(productVariants.position), asc(productVariants.id)),
+
+    d
+      .select({
+        id: productImages.id,
+        url: productImages.url,
+        alt: productImages.alt,
+        role: productImages.role,
+        isPrimary: productImages.isPrimary,
+        position: productImages.position,
+        variantId: productImages.variantId,
+        width: productImages.width,
+        height: productImages.height,
+      })
+      .from(productImages)
+      .where(eq(productImages.productId, product.id))
+      .orderBy(desc(productImages.isPrimary), asc(productImages.position), asc(productImages.id)),
+
+    d
+      .select({
+        id: categories.id,
+        slug: categories.slug,
+        name: categories.name,
+        path: categories.path,
+        isPrimary: productCategories.isPrimary,
+      })
+      .from(productCategories)
+      .innerJoin(categories, eq(categories.id, productCategories.categoryId))
+      .where(eq(productCategories.productId, product.id))
+      .orderBy(desc(productCategories.isPrimary), asc(categories.name)),
+
+    d
+      .select({
+        id: productAttributeValues.id,
+        key: productAttributes.key,
+        label: productAttributes.label,
+        scope: productAttributes.scope,
+        value: productAttributeValues.value,
+        position: productAttributes.position,
+      })
+      .from(productAttributeValues)
+      .innerJoin(productAttributes, eq(productAttributes.id, productAttributeValues.attributeId))
+      .where(eq(productAttributeValues.productId, product.id))
+      .orderBy(asc(productAttributes.position), asc(productAttributes.label)),
+  ]);
+
+  return { ...product, variants, images, categories: cats, attributes };
+}
+
+/* ------------------------------------------------------------------ *
+ *  Related products
+ * ------------------------------------------------------------------ */
+
+/**
+ * "You may also like" — live products sharing a category, cheapest join first.
+ * Deliberately simple: no behavioural data exists yet, and a fabricated
+ * recommendation signal is worse than an honest category match.
+ */
+export async function listRelatedProducts(
+  productId: string,
+  limit = 8,
+  exec: Executor = db()
+): Promise<ProductCard[]> {
+  const d = exec as ReturnType<typeof getDb>;
+
+  const rows = await d
+    .select({
+      ...cardColumns,
+      primaryImageUrl: primaryImage,
+      primaryImageAlt: primaryImageAlt,
+      compareAtPrice: cardCompareAt,
+    })
+    .from(products)
+    .where(
+      and(
+        liveProduct(),
+        sql`${products}.id <> ${productId}`,
+        sql`exists (
+          select 1 from ${productCategories} pc
+          where pc.product_id = ${products}.id
+            and pc.category_id in (
+              select category_id from ${productCategories} where product_id = ${productId}
+            ))`
+      )
+    )
+    .orderBy(desc(products.createdAt), desc(products.id))
+    .limit(limit);
+
+  return rows.map(toCard);
+}
+
+/* ------------------------------------------------------------------ *
+ *  Categories
+ * ------------------------------------------------------------------ */
+
+export type CategoryNode = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  imageUrl: string | null;
+  path: string;
+  depth: number;
+  position: number;
+  productCount: number;
+  children: CategoryNode[];
+};
+
+/**
+ * The full active category tree with live product counts.
+ *
+ * Assembled in one query and nested in memory. A tree bounded to depth 5 is
+ * small enough that fetching it whole beats a query per level, and the
+ * navigation needs all of it anyway.
+ */
+export async function getCategoryTree(exec: Executor = db()): Promise<CategoryNode[]> {
+  const d = exec as ReturnType<typeof getDb>;
+
+  const rows = await d
+    .select({
+      id: categories.id,
+      parentId: categories.parentId,
+      slug: categories.slug,
+      name: categories.name,
+      description: categories.description,
+      imageUrl: categories.imageUrl,
+      path: categories.path,
+      depth: categories.depth,
+      position: categories.position,
+      /**
+       * Live products in this category AND everything beneath it.
+       *
+       * Must match what clicking the category actually shows. Counting only
+       * direct assignments made every parent read "Men (0)" while the filter
+       * returned four products, because products are assigned to leaf
+       * categories. The subtree is resolved by the same `path` prefix scan
+       * the filter uses, so the two cannot disagree.
+       */
+      productCount: sql<number>`(
+        select count(distinct pc.product_id)::int
+        from ${productCategories} pc
+        join ${products} p on p.id = pc.product_id
+        join ${categories} c on c.id = pc.category_id
+        where (c.id = ${categories}.id or c.path like ${categories}.path || '/%')
+          and c.is_active = true and c.deleted_at is null
+          and p.status = 'active' and p.deleted_at is null
+      )`,
+    })
+    .from(categories)
+    .where(and(eq(categories.isActive, true), isNull(categories.deletedAt)))
+    .orderBy(asc(categories.depth), asc(categories.position), asc(categories.name));
+
+  const byId = new Map<string, CategoryNode>();
+  for (const r of rows) {
+    byId.set(r.id, { ...r, productCount: Number(r.productCount), children: [] });
+  }
+
+  const roots: CategoryNode[] = [];
+  for (const r of rows) {
+    const node = byId.get(r.id)!;
+    const parent = r.parentId ? byId.get(r.parentId) : undefined;
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  }
+  return roots;
+}
+
+export async function getCategoryBySlug(slug: string, exec: Executor = db()) {
+  const d = exec as ReturnType<typeof getDb>;
+  const [row] = await d
+    .select()
+    .from(categories)
+    .where(and(eq(categories.slug, slug), eq(categories.isActive, true), isNull(categories.deletedAt)))
+    .limit(1);
   return row ?? null;
+}
+
+/** Ancestor chain for breadcrumbs, derived from the materialised path. */
+export async function getCategoryAncestors(path: string, exec: Executor = db()) {
+  const segments = path.split('/').filter(Boolean);
+  if (segments.length <= 1) return [];
+
+  const prefixes: string[] = [];
+  let acc = '';
+  for (const segment of segments.slice(0, -1)) {
+    acc += `/${segment}`;
+    prefixes.push(acc);
+  }
+
+  const d = exec as ReturnType<typeof getDb>;
+  const rows = await d
+    .select({ slug: categories.slug, name: categories.name, path: categories.path })
+    .from(categories)
+    .where(and(inArray(categories.path, prefixes), isNull(categories.deletedAt)))
+    .orderBy(asc(categories.depth));
+  return rows;
+}
+
+/* ------------------------------------------------------------------ *
+ *  Collections
+ * ------------------------------------------------------------------ */
+
+export async function listActiveCollections(exec: Executor = db()) {
+  const d = exec as ReturnType<typeof getDb>;
+  return d
+    .select({
+      id: collections.id,
+      slug: collections.slug,
+      title: collections.title,
+      description: collections.description,
+      heroImageUrl: collections.heroImageUrl,
+      position: collections.position,
+      productCount: sql<number>`(
+        select count(*)::int from ${collectionProducts} cp
+        join ${products} p on p.id = cp.product_id
+        where cp.collection_id = ${collections}.id
+          and p.status = 'active' and p.deleted_at is null
+      )`,
+    })
+    .from(collections)
+    .where(and(eq(collections.isActive, true), isNull(collections.deletedAt)))
+    .orderBy(asc(collections.position), asc(collections.title));
+}
+
+export async function getCollectionBySlug(slug: string, exec: Executor = db()) {
+  const d = exec as ReturnType<typeof getDb>;
+  const [row] = await d
+    .select()
+    .from(collections)
+    .where(and(eq(collections.slug, slug), eq(collections.isActive, true), isNull(collections.deletedAt)))
+    .limit(1);
+  return row ?? null;
+}
+
+/* ------------------------------------------------------------------ *
+ *  Filter facets
+ * ------------------------------------------------------------------ */
+
+/**
+ * Filterable attribute values with the number of live products behind each.
+ *
+ * Counts are computed against live products only, so a filter can never
+ * advertise results that a customer would not be allowed to see.
+ */
+export async function getFilterFacets(exec: Executor = db()) {
+  const d = exec as ReturnType<typeof getDb>;
+
+  const rows = await d
+    .select({
+      attributeId: productAttributes.id,
+      key: productAttributes.key,
+      label: productAttributes.label,
+      valueId: productAttributeValues.id,
+      value: productAttributeValues.value,
+      productCount: sql<number>`count(distinct ${products}.id)::int`,
+    })
+    .from(productAttributes)
+    .innerJoin(
+      productAttributeValues,
+      eq(productAttributeValues.attributeId, productAttributes.id)
+    )
+    .innerJoin(products, eq(products.id, productAttributeValues.productId))
+    .where(and(eq(productAttributes.isFilterable, true), liveProduct()))
+    .groupBy(
+      productAttributes.id,
+      productAttributes.key,
+      productAttributes.label,
+      productAttributes.position,
+      productAttributeValues.id,
+      productAttributeValues.value
+    )
+    .orderBy(asc(productAttributes.position), asc(productAttributeValues.value));
+
+  const grouped = new Map<
+    string,
+    { key: string; label: string; values: { id: string; value: string; productCount: number }[] }
+  >();
+
+  for (const r of rows) {
+    const entry = grouped.get(r.attributeId) ?? { key: r.key, label: r.label, values: [] };
+    entry.values.push({ id: r.valueId, value: r.value, productCount: Number(r.productCount) });
+    grouped.set(r.attributeId, entry);
+  }
+
+  return [...grouped.values()];
+}
+
+/** Live price floor and ceiling, for the price-range filter bounds. */
+export async function getPriceBounds(exec: Executor = db()) {
+  const d = exec as ReturnType<typeof getDb>;
+  const [row] = await d
+    .select({
+      min: sql<string | null>`min(${products.minPrice})`,
+      max: sql<string | null>`max(${products.maxPrice})`,
+    })
+    .from(products)
+    .where(liveProduct());
+  return {
+    min: row?.min ? Math.round(Number(row.min) * 100) : 0,
+    max: row?.max ? Math.round(Number(row.max) * 100) : 0,
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ *  Admin reads
+ * ------------------------------------------------------------------ */
+
+export async function adminListProducts(query: AdminProductListQuery, exec: Executor = db()) {
+  const d = exec as ReturnType<typeof getDb>;
+  const cursor = decodeCursor(query.cursor);
+  const where: (SQL | undefined)[] = [];
+
+  if (!query.includeDeleted) where.push(isNull(products.deletedAt));
+  if (query.status) where.push(eq(products.status, query.status));
+  if (query.q) {
+    where.push(
+      or(
+        sql`${products.searchVector} @@ websearch_to_tsquery('english', ${query.q})`,
+        sql`${products.title} ilike ${'%' + query.q + '%'}`,
+        sql`${products.slug} ilike ${'%' + query.q + '%'}`
+      )
+    );
+  }
+  if (query.category) {
+    where.push(
+      sql`exists (select 1 from ${productCategories} pc
+                  where pc.product_id = ${products}.id and pc.category_id = ${query.category})`
+    );
+  }
+  if (cursor) {
+    where.push(
+      or(
+        sql`${products.createdAt} < ${sql`${String(cursor.k)}::timestamptz`}`,
+        and(
+          sql`${products.createdAt} = ${sql`${String(cursor.k)}::timestamptz`}`,
+          sql`${products}.id < ${cursor.id}`
+        )
+      )
+    );
+  }
+
+  const rows = await d
+    .select({
+      id: products.id,
+      slug: products.slug,
+      title: products.title,
+      status: products.status,
+      productType: products.productType,
+      minPrice: products.minPrice,
+      maxPrice: products.maxPrice,
+      currency: products.currency,
+      onSale: products.onSale,
+      version: products.version,
+      publishedAt: products.publishedAt,
+      archivedAt: products.archivedAt,
+      deletedAt: products.deletedAt,
+      createdAt: products.createdAt,
+      updatedAt: products.updatedAt,
+      variantCount: sql<number>`(
+        select count(*)::int from ${productVariants} v
+        where v.product_id = ${products}.id and v.deleted_at is null
+      )`,
+      primaryImageUrl: primaryImage,
+    })
+    .from(products)
+    .where(where.length ? and(...where.filter(Boolean)) : undefined)
+    .orderBy(desc(products.createdAt), desc(products.id))
+    .limit(query.limit + 1);
+
+  const { items, hasMore } = takePage(rows, query.limit);
+  const last = items[items.length - 1];
+
+  return {
+    items: items.map((r) => ({ ...r, variantCount: Number(r.variantCount) })),
+    nextCursor: hasMore && last ? encodeCursor({ k: last.createdAt.toISOString(), id: last.id }) : null,
+  };
+}
+
+export async function adminGetProduct(productId: string, exec: Executor = db()) {
+  const d = exec as ReturnType<typeof getDb>;
+  const [row] = await d.select().from(products).where(eq(products.id, productId)).limit(1);
+  if (!row) return null;
+  const detail = await getProductBySlug(row.slug, { includeUnpublished: true }, d);
+  return detail;
+}
+
+/** Every live product slug, for sitemap generation. */
+export async function listPublishedSlugs(exec: Executor = db()) {
+  const d = exec as ReturnType<typeof getDb>;
+  return d
+    .select({ slug: products.slug, updatedAt: products.updatedAt })
+    .from(products)
+    .where(liveProduct())
+    .orderBy(desc(products.updatedAt));
 }

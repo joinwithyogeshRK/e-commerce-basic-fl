@@ -1,0 +1,445 @@
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { getDb, type Executor } from '@/core/db/client';
+import { AppError } from '@/core/errors/app-error';
+import {
+  add,
+  multiplyByQuantity,
+  percentOf,
+  subtract,
+  toNumericString,
+  zero,
+  type Minor,
+} from '@/core/money';
+import { productImages, productVariants, products } from '@/modules/catalog/schema';
+import { inventory } from '@/modules/inventory/schema';
+import { availableSql } from '@/modules/inventory/availability';
+import { cartItems, carts } from '@/modules/cart/schema';
+import { getAddress } from '@/modules/identity/address-service';
+import { withTransaction } from '@/core/db/transaction';
+import { withTransactionalIdempotency } from '@/core/http/idempotency';
+import { deriveOperationKey } from '@/modules/cart/idempotency';
+import { placeOrder, type PlacedOrder } from './order-service';
+import {
+  getCheckoutPolicy,
+  requireConfiguredCheckout,
+  type CheckoutPolicy,
+} from './checkout-config';
+
+/** Idempotency namespace for order creation. */
+export const CHECKOUT_SCOPE = 'orders.checkout';
+
+/**
+ * Checkout revalidation and pricing.
+ *
+ * ── The rule ───────────────────────────────────────────────────────────────
+ * The client decides NOTHING. Not the price, not availability, not the
+ * subtotal, not the total. It names a cart it owns and an address it owns;
+ * every number is re-derived here from the database at the moment of
+ * checkout. A body field called `total` would be ignored, and there is no
+ * field to supply one.
+ *
+ * ── Why a quote is separate from placing ───────────────────────────────────
+ * The customer must see what they will be charged before they commit, and
+ * the same revalidation must then run again at placement — stock and prices
+ * move between the two. `quoteCheckout` is read-only and holds nothing;
+ * `placeOrder` repeats the work inside the order transaction. A quote is an
+ * accurate statement about the present, never a promise about the future.
+ */
+
+export type CheckoutIssue = {
+  variantId: string;
+  sku: string | null;
+  productTitle: string | null;
+  reason: 'withdrawn' | 'untracked' | 'out_of_stock' | 'insufficient_stock' | 'price_changed';
+  message: string;
+  /** Present for stock issues. */
+  available?: number;
+  requested?: number;
+  /** Present for a price change, in minor units. */
+  previousPrice?: number;
+  currentPrice?: number;
+};
+
+export type CheckoutLine = {
+  variantId: string;
+  productId: string;
+  productTitle: string;
+  productSlug: string;
+  variantTitle: string | null;
+  sku: string;
+  options: Record<string, string>;
+  imageUrl: string | null;
+  quantity: number;
+  unitPrice: Minor;
+  lineSubtotal: Minor;
+  currency: string;
+};
+
+export type CheckoutQuote = {
+  cartId: string;
+  lines: CheckoutLine[];
+  issues: CheckoutIssue[];
+  currency: string;
+  subtotal: Minor;
+  discountTotal: Minor;
+  shippingTotal: Minor;
+  taxTotal: Minor;
+  grandTotal: Minor;
+  policy: CheckoutPolicy;
+  /** True only when there are lines, no issues and a priced policy. */
+  placeable: boolean;
+};
+
+function selectableOptions(raw: unknown): Record<string, string> {
+  const options = (raw ?? {}) as Record<string, string>;
+  return Object.fromEntries(
+    Object.entries(options).filter(([k]) => k !== 'colorHex' && k !== 'colourHex')
+  );
+}
+
+/**
+ * Re-reads every cart line against the live catalogue and live stock.
+ *
+ * One query, joined, so visibility and availability are observed at the same
+ * instant. `forUpdate` is used on the placement path so the rows cannot move
+ * between validation and reservation.
+ */
+export async function revalidateCartLines(
+  cartId: string,
+  exec: Executor,
+  options: { lockRows?: boolean } = {}
+): Promise<{ lines: CheckoutLine[]; issues: CheckoutIssue[] }> {
+  const db = exec as ReturnType<typeof getDb>;
+
+  const cartRows = options.lockRows
+    ? await db.select().from(cartItems).where(eq(cartItems.cartId, cartId)).for('update')
+    : await db.select().from(cartItems).where(eq(cartItems.cartId, cartId));
+
+  if (cartRows.length === 0) return { lines: [], issues: [] };
+
+  const variantIds = cartRows.map((r) => r.variantId);
+
+  const catalogRows = await db
+    .select({
+      variantId: productVariants.id,
+      sku: productVariants.sku,
+      variantTitle: productVariants.title,
+      options: productVariants.options,
+      price: productVariants.price,
+      currency: productVariants.currency,
+      isActive: productVariants.isActive,
+      variantDeletedAt: productVariants.deletedAt,
+      productId: products.id,
+      productTitle: products.title,
+      productSlug: products.slug,
+      productStatus: products.status,
+      productDeletedAt: products.deletedAt,
+      imageUrl: sql<string | null>`(
+        SELECT i.url FROM ${productImages} i
+        WHERE i.product_id = ${products}.id
+        ORDER BY i.is_primary DESC, i.position ASC, i.id ASC
+        LIMIT 1
+      )`,
+      available: sql<number | null>`(
+        SELECT ${availableSql} FROM ${inventory}
+        WHERE ${inventory.variantId} = ${productVariants}.id
+        LIMIT 1
+      )`,
+    })
+    .from(productVariants)
+    .innerJoin(products, eq(products.id, productVariants.productId))
+    .where(inArray(productVariants.id, variantIds));
+
+  const catalog = new Map(catalogRows.map((r) => [r.variantId, r]));
+
+  const lines: CheckoutLine[] = [];
+  const issues: CheckoutIssue[] = [];
+
+  for (const row of cartRows) {
+    const v = catalog.get(row.variantId);
+
+    if (!v || v.variantDeletedAt || !v.isActive || v.productDeletedAt || v.productStatus !== 'active') {
+      issues.push({
+        variantId: row.variantId,
+        sku: v?.sku ?? null,
+        productTitle: v?.productTitle ?? null,
+        reason: 'withdrawn',
+        message: 'This item is no longer available.',
+      });
+      continue;
+    }
+
+    const available = v.available === null ? null : Number(v.available);
+
+    if (available === null) {
+      // Untracked: stock unknown. Unknown is not "yes" — it cannot be sold.
+      issues.push({
+        variantId: row.variantId,
+        sku: v.sku,
+        productTitle: v.productTitle,
+        reason: 'untracked',
+        message: 'This item is not currently available to order.',
+      });
+      continue;
+    }
+
+    if (available === 0) {
+      issues.push({
+        variantId: row.variantId,
+        sku: v.sku,
+        productTitle: v.productTitle,
+        reason: 'out_of_stock',
+        message: 'This item is out of stock.',
+        available: 0,
+        requested: row.quantity,
+      });
+      continue;
+    }
+
+    if (row.quantity > available) {
+      issues.push({
+        variantId: row.variantId,
+        sku: v.sku,
+        productTitle: v.productTitle,
+        reason: 'insufficient_stock',
+        message: `Only ${available} available.`,
+        available,
+        requested: row.quantity,
+      });
+      continue;
+    }
+
+    /*
+     * A price change is reported but is NOT fatal.
+     *
+     * The authoritative price is `v.price`, read here; the cart's snapshot is
+     * advisory and is never charged. Surfacing the change lets the UI tell
+     * the customer before they commit, which is the point — silently
+     * charging a different number than was displayed is the failure mode this
+     * guards against, in either direction.
+     */
+    if (Number(v.price) !== Number(row.unitPriceSnapshot)) {
+      issues.push({
+        variantId: row.variantId,
+        sku: v.sku,
+        productTitle: v.productTitle,
+        reason: 'price_changed',
+        message: 'The price of this item has changed since you added it.',
+        previousPrice: Number(row.unitPriceSnapshot),
+        currentPrice: Number(v.price),
+      });
+    }
+
+    lines.push({
+      variantId: v.variantId,
+      productId: v.productId,
+      productTitle: v.productTitle,
+      productSlug: v.productSlug,
+      variantTitle: v.variantTitle,
+      sku: v.sku,
+      options: selectableOptions(v.options),
+      imageUrl: v.imageUrl ?? null,
+      quantity: row.quantity,
+      unitPrice: v.price,
+      lineSubtotal: multiplyByQuantity(v.price, row.quantity),
+      currency: v.currency,
+    });
+  }
+
+  return { lines, issues };
+}
+
+export type OrderTotals = {
+  subtotal: Minor;
+  discountTotal: Minor;
+  shippingTotal: Minor;
+  taxTotal: Minor;
+  grandTotal: Minor;
+};
+
+/**
+ * Computes order totals from a configured policy.
+ *
+ * Integer minor units throughout — no floating point touches a money value.
+ * Throws if the policy is unconfigured rather than substituting a zero,
+ * because a zero the business never agreed to is still a made-up number.
+ */
+export function computeTotals(lines: CheckoutLine[], policy: CheckoutPolicy): OrderTotals {
+  requireConfiguredCheckout(policy);
+
+  const subtotal = lines.length > 0 ? add(...lines.map((l) => l.lineSubtotal)) : zero;
+
+  // Promotions are a later phase; there is no discount engine to consult, and
+  // inventing one would be inventing money.
+  const discountTotal = zero;
+
+  const shippingTotal =
+    policy.shipping.mode === 'flat' ? policy.shipping.amount : zero;
+
+  const taxable = subtract(subtotal, discountTotal);
+  let taxTotal: Minor = zero;
+
+  if (policy.tax.mode === 'exclusive') {
+    taxTotal = percentOf(taxable, policy.tax.bps);
+  } else if (policy.tax.mode === 'inclusive') {
+    // Already inside the price. Recorded for the invoice, never added again:
+    //   tax = gross − gross / (1 + rate)
+    const denominator = 10_000 + policy.tax.bps;
+    taxTotal = (Math.round(
+      (Number(taxable) * policy.tax.bps) / denominator
+    ) as Minor);
+  }
+
+  const grandTotal =
+    policy.tax.mode === 'inclusive'
+      ? add(taxable, shippingTotal)
+      : add(taxable, shippingTotal, taxTotal);
+
+  return { subtotal, discountTotal, shippingTotal, taxTotal, grandTotal };
+}
+
+/**
+ * A read-only statement of what checkout would cost right now.
+ *
+ * Reserves nothing and changes nothing. Returns issues rather than throwing
+ * on them, so the customer sees every problem at once instead of fixing them
+ * one refusal at a time.
+ */
+export async function quoteCheckout(
+  userId: string,
+  options: { addressId?: string } = {},
+  exec: Executor = getDb()
+): Promise<CheckoutQuote> {
+  const db = exec as ReturnType<typeof getDb>;
+
+  const [cart] = await db
+    .select({ id: carts.id, currency: carts.currency })
+    .from(carts)
+    .where(and(eq(carts.userId, userId), eq(carts.status, 'active')))
+    .limit(1);
+
+  if (!cart) throw AppError.validation('Your bag is empty.');
+
+  if (options.addressId) {
+    // Scoped by userId inside getAddress; a foreign id is simply not found.
+    const address = await getAddress(userId, options.addressId, db);
+    if (!address) throw AppError.notFound('address');
+  }
+
+  const { lines, issues } = await revalidateCartLines(cart.id, db);
+  const policy = getCheckoutPolicy();
+
+  const totals = policy.configured
+    ? computeTotals(lines, policy)
+    : {
+        subtotal: lines.length > 0 ? add(...lines.map((l) => l.lineSubtotal)) : zero,
+        discountTotal: zero,
+        // Not "zero because free" — unknown. The UI must render these as
+        // undetermined, which is why `placeable` is false.
+        shippingTotal: zero,
+        taxTotal: zero,
+        grandTotal: zero,
+      };
+
+  const blocking = issues.filter((i) => i.reason !== 'price_changed');
+
+  return {
+    cartId: cart.id,
+    lines,
+    issues,
+    currency: lines[0]?.currency ?? cart.currency,
+    ...totals,
+    policy,
+    placeable: policy.configured && lines.length > 0 && blocking.length === 0,
+  };
+}
+
+/** Serialises a quote for the wire. Money as decimal strings, never floats. */
+export function serializeQuote(quote: CheckoutQuote) {
+  return {
+    lines: quote.lines.map((l) => ({
+      variantId: l.variantId,
+      productSlug: l.productSlug,
+      productTitle: l.productTitle,
+      sku: l.sku,
+      options: l.options,
+      image: l.imageUrl,
+      quantity: l.quantity,
+      unitPrice: toNumericString(l.unitPrice),
+      lineSubtotal: toNumericString(l.lineSubtotal),
+      currency: l.currency,
+    })),
+    issues: quote.issues,
+    currency: quote.currency,
+    totals: quote.policy.configured
+      ? {
+          subtotal: toNumericString(quote.subtotal),
+          discount: toNumericString(quote.discountTotal),
+          shipping: toNumericString(quote.shippingTotal),
+          tax: toNumericString(quote.taxTotal),
+          grandTotal: toNumericString(quote.grandTotal),
+        }
+      : // Deliberately absent. A UI cannot accidentally render an
+        // unconfigured total as zero if there is no number to render.
+        null,
+    checkoutConfigured: quote.policy.configured,
+    configurationMissing: quote.policy.configured ? [] : quote.policy.missing,
+    placeable: quote.placeable,
+  };
+}
+
+
+/* ------------------------------------------------------------------ *
+ *  Placement
+ * ------------------------------------------------------------------ */
+
+/**
+ * The single entry point for creating an order.
+ *
+ * Owns the transaction and the idempotency record so that BOTH commit with
+ * the order. `placeOrder` is the inner operation and takes the transaction;
+ * it is never called outside one.
+ *
+ * ── Why idempotency is transactional here ─────────────────────────────────
+ * The lease-based `withIdempotency` runs the command between two separate
+ * transactions. If the order committed and the "completed" update was lost,
+ * a retry after the lease aged out would place a SECOND order and take a
+ * second reservation. `withTransactionalIdempotency` writes the record in the
+ * same transaction as the order, so a retry either replays the first order or
+ * finds nothing at all — it cannot produce a duplicate.
+ *
+ * The key is bound to the customer, so one shopper's key can never replay
+ * another's order.
+ */
+export async function checkout(
+  userId: string,
+  input: {
+    addressId: string;
+    email?: string | null;
+    phone?: string | null;
+    acknowledgedPrices?: Record<string, number>;
+  },
+  operationKey: string
+): Promise<{ order: PlacedOrder; replayed: boolean }> {
+  const outcome = await withTransaction(
+    async (tx) =>
+      withTransactionalIdempotency(
+        {
+          scope: CHECKOUT_SCOPE,
+          key: deriveOperationKey({ kind: 'user', userId }, operationKey),
+          userId,
+          payload: {
+            addressId: input.addressId,
+            acknowledgedPrices: input.acknowledgedPrices ?? null,
+          },
+        },
+        tx,
+        () => placeOrder({ userId, ...input }, tx)
+      ),
+    { name: 'orders.checkout' }
+  );
+
+  return { order: outcome.value, replayed: outcome.status === 'replayed' };
+}
+
+

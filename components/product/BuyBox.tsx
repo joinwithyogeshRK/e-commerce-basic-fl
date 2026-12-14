@@ -1,0 +1,239 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import { Heart, ShoppingBag } from 'lucide-react';
+import {
+  buildOptionDimensions,
+  describeSelection,
+  hasNoSelectableOptions,
+  initialSelection,
+  reachableValues,
+  resolveVariant,
+  type SelectableVariant,
+  type Selection,
+} from '@/modules/catalog/variant-options';
+import { discountPercent, money } from '@/lib/format';
+import { ApiError, api } from '@/lib/api';
+import { useCart } from '@/components/cart/CartProvider';
+import { useToast } from '@/lib/toast';
+import { features } from '@/lib/site';
+
+/** Variant prices arrive as integer minor units; display wants major. */
+const major = (m: number) => m / 100;
+
+/**
+ * Variant selection and add-to-bag.
+ *
+ * Option dimensions are discovered from the data (`buildOptionDimensions`),
+ * never hard-coded to size/colour — a product whose variants differ by strap
+ * or by capacity renders correctly without a change here. Unreachable
+ * combinations are disabled rather than hidden, so the shape of what is
+ * available stays visible.
+ */
+export default function BuyBox({
+  productId,
+  title,
+  variants,
+  onVariantChange,
+}: {
+  productId: string;
+  title: string;
+  variants: SelectableVariant[];
+  onVariantChange?: (variant: SelectableVariant | null) => void;
+}) {
+  const dimensions = useMemo(() => buildOptionDimensions(variants), [variants]);
+  const optionless = useMemo(() => hasNoSelectableOptions(variants), [variants]);
+  const [selection, setSelection] = useState<Selection>(() => initialSelection(variants));
+  const [saving, setSaving] = useState(false);
+  const { add, busy } = useCart();
+  const { toast } = useToast();
+
+  // An option-less product has exactly one variant; it is selected by
+  // definition and the selector is not rendered at all.
+  const variant = optionless
+    ? (variants.find((v) => v.isActive) ?? null)
+    : resolveVariant(variants, selection);
+
+  const active = variants.filter((v) => v.isActive);
+  const prices = active.map((v) => v.price);
+  const from = prices.length ? Math.min(...prices) : null;
+  const to = prices.length ? Math.max(...prices) : null;
+  const currency = variants[0]?.currency ?? 'INR';
+
+  const shownPrice = variant ? variant.price : from;
+  const shownCompare = variant ? variant.compareAtPrice : null;
+  const off =
+    shownPrice !== null && shownCompare !== null
+      ? discountPercent(shownPrice, shownCompare)
+      : null;
+
+  function choose(key: string, value: string) {
+    const next = { ...selection, [key]: selection[key] === value ? '' : value };
+    setSelection(next);
+    onVariantChange?.(resolveVariant(variants, next));
+  }
+
+  async function addToBag() {
+    if (!variant) {
+      toast('Choose an option first.', 'error');
+      return;
+    }
+    await add(variant.id, 1, title);
+  }
+
+  async function saveForLater() {
+    setSaving(true);
+    try {
+      await api.post('/wishlist/items', { productId });
+      toast('Saved to your wishlist');
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : 'Could not save that.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div>
+      {/* Price. One number when a variant is picked, a range before that —
+          never a single figure that the chosen variant might not match. */}
+      <div className="flex flex-wrap items-baseline gap-3">
+        <span className="font-display text-[34px] font-bold leading-none text-ink-bright">
+          {shownPrice === null
+            ? '—'
+            : variant || from === to
+              ? money(major(shownPrice), currency)
+              : `${money(major(from ?? 0), currency)} – ${money(major(to ?? 0), currency)}`}
+        </span>
+        {!variant && from !== to && (
+          <span className="font-sans text-[12px] uppercase tracking-label text-ink-faint">
+            by option
+          </span>
+        )}
+        {shownCompare !== null && off !== null && (
+          <>
+            <span className="font-sans text-[15px] text-ink-faint line-through">
+              {money(major(shownCompare), currency)}
+            </span>
+            <span className="flag">{off}% off</span>
+          </>
+        )}
+      </div>
+
+      {/* Tax line is deliberately absent. The store has not configured a tax
+          policy, and the previous build printed an invented 8% here. */}
+
+      {dimensions.length > 0 && (
+        <div className="mt-8 space-y-6">
+          {dimensions.map((dim) => {
+            const reachable = reachableValues(variants, selection, dim.key);
+            return (
+              <fieldset key={dim.key}>
+                <legend className="mb-3 flex w-full items-baseline justify-between">
+                  <span className="font-sans text-[11px] font-semibold uppercase tracking-label text-ink-dim">
+                    {dim.label}
+                  </span>
+                  {selection[dim.key] && (
+                    <span className="font-sans text-[13px] text-ink-bright">
+                      {dim.values.find((v) => v.value === selection[dim.key])?.label}
+                    </span>
+                  )}
+                </legend>
+
+                <div className="flex flex-wrap gap-2">
+                  {dim.values.map((v) => {
+                    const isSelected = selection[dim.key] === v.value;
+                    const isReachable = reachable.has(v.value);
+
+                    if (dim.kind === 'swatch') {
+                      return (
+                        <button
+                          key={v.value}
+                          type="button"
+                          onClick={() => choose(dim.key, v.value)}
+                          disabled={!isReachable}
+                          aria-pressed={isSelected}
+                          title={v.label}
+                          className={[
+                            'relative h-10 w-10 rounded-full border-2 transition-all',
+                            isSelected ? 'border-white' : 'border-line-bright hover:border-ink-dim',
+                            !isReachable && 'cursor-not-allowed opacity-25',
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                          style={v.hex ? { backgroundColor: v.hex } : undefined}
+                        >
+                          {!v.hex && (
+                            <span className="absolute inset-0 flex items-center justify-center text-[10px] text-ink">
+                              {v.label.slice(0, 2)}
+                            </span>
+                          )}
+                          <span className="sr-only">{v.label}</span>
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <button
+                        key={v.value}
+                        type="button"
+                        onClick={() => choose(dim.key, v.value)}
+                        disabled={!isReachable}
+                        aria-pressed={isSelected}
+                        className={[
+                          'min-w-[3.25rem] border px-4 py-2.5 font-display text-[14px] font-bold uppercase tracking-[0.02em] transition-all',
+                          isSelected
+                            ? 'border-white bg-white text-black'
+                            : 'border-line-bright text-ink-bright hover:border-white',
+                          !isReachable &&
+                            'cursor-not-allowed border-line text-ink-faint line-through hover:border-line',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                      >
+                        {v.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="mt-9 flex gap-2.5">
+        <button
+          type="button"
+          onClick={addToBag}
+          disabled={busy || (!variant && !optionless)}
+          className="btn-red h-14 flex-1 text-[16px]"
+        >
+          <ShoppingBag size={18} strokeWidth={2.25} />
+          {variant || optionless ? 'Add to bag' : 'Choose an option'}
+        </button>
+
+        {features.wishlist && (
+          <button
+            type="button"
+            onClick={saveForLater}
+            disabled={saving}
+            aria-label="Save to wishlist"
+            className="flex h-14 w-14 shrink-0 items-center justify-center border border-line-bright text-ink-bright transition-colors hover:border-white hover:text-red disabled:opacity-40"
+          >
+            <Heart size={19} strokeWidth={1.75} />
+          </button>
+        )}
+      </div>
+
+      {variant && (
+        <p className="mt-3 font-sans text-[12px] text-ink-dim">
+          {describeSelection(variant, dimensions)} · SKU {variant.sku}
+        </p>
+      )}
+
+      {/* No delivery estimate and no returns window: neither a courier nor a
+          returns service is integrated, so the store makes no claim. */}
+    </div>
+  );
+}

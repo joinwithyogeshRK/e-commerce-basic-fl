@@ -31,7 +31,8 @@ export default async function AuthCallbackPage({
   if (next) redirect(next);
 
   const roles = principal.roles;
-  if (roles.some((r) => ['super_admin', 'admin', 'support'].includes(r))) redirect('/admin');
-  if (roles.some((r) => ['seller', 'seller_staff'].includes(r))) redirect('/seller/dashboard');
+  if (roles.some((r) => ['super_admin', 'admin', 'support', 'catalog_manager'].includes(r))) {
+    redirect('/admin');
+  }
   redirect('/account');
 }

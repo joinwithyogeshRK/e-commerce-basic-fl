@@ -1,44 +1,56 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter, Fraunces } from 'next/font/google';
+import { Roboto_Condensed, Instrument_Sans } from 'next/font/google';
 import './globals.css';
-import { StoreProvider } from '@/lib/store';
-import Header from '@/components/Header';
-import Footer from '@/components/Footer';
-import CartDrawer from '@/components/CartDrawer';
-import Toaster from '@/components/ui/Toaster';
-import Assistant from '@/components/Assistant';
+import { site } from '@/lib/site';
+import { ToastProvider } from '@/lib/toast';
+import { CartProvider } from '@/components/cart/CartProvider';
+import Header from '@/components/chrome/Header';
+import Footer from '@/components/chrome/Footer';
+import CartDrawer from '@/components/cart/CartDrawer';
 
-const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' });
-const fraunces = Fraunces({
+/** Condensed grotesque for everything structural — headings, prices, buttons. */
+const condensed = Roboto_Condensed({
   subsets: ['latin'],
-  variable: '--font-fraunces',
+  weight: ['400', '700'],
+  variable: '--font-condensed',
   display: 'swap',
-  axes: ['SOFT', 'WONK'],
+});
+
+/** Reading face: descriptions, form fields, fine print. */
+const body = Instrument_Sans({
+  subsets: ['latin'],
+  variable: '--font-body',
+  display: 'swap',
 });
 
 export const metadata: Metadata = {
   title: {
-    default: 'Atlas & Oak — Clothing, Footwear & Accessories',
-    template: '%s · Atlas & Oak',
+    default: `${site.name} — ${site.description}`,
+    template: `%s · ${site.name}`,
   },
-  description:
-    'A considered wardrobe: heavyweight hoodies, waxed outerwear, silk dresses, leather sneakers and watches built to be handed down.',
+  description: site.description,
 };
 
-export const viewport: Viewport = { themeColor: '#faf8f4', width: 'device-width', initialScale: 1 };
+export const viewport: Viewport = {
+  themeColor: '#0B0B0B',
+  width: 'device-width',
+  initialScale: 1,
+};
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${fraunces.variable}`}>
-      <body className="min-h-screen bg-paper font-sans text-ink antialiased">
-        <StoreProvider>
-          <Header />
-          <main className="min-h-[60vh]">{children}</main>
-          <Footer />
-          <CartDrawer />
-          <Assistant />
-          <Toaster />
-        </StoreProvider>
+    <html lang="en" className={`${condensed.variable} ${body.variable}`}>
+      <body className="min-h-screen bg-base font-sans text-ink">
+        <ToastProvider>
+          <CartProvider>
+            <Header />
+            <main id="main" className="min-h-[60vh]">
+              {children}
+            </main>
+            <Footer />
+            <CartDrawer />
+          </CartProvider>
+        </ToastProvider>
       </body>
     </html>
   );

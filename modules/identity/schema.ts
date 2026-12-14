@@ -408,15 +408,12 @@ export const userRoles = pgTable(
     roleId: uuid('role_id')
       .notNull()
       .references(() => roles.id, { onDelete: 'restrict' }),
-    /** Scopes a role to one seller account; null means platform-wide. */
-    sellerId: uuid('seller_id'),
     grantedBy: uuid('granted_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
   (t) => [
     primaryKey({ columns: [t.userId, t.roleId] }),
     index('user_roles_role_idx').on(t.roleId),
-    index('user_roles_seller_idx').on(t.sellerId),
   ]
 );
 
@@ -438,6 +435,8 @@ export const addresses = pgTable(
     phone: varchar('phone', { length: 32 }).notNull(),
     line1: varchar('line1', { length: 255 }).notNull(),
     line2: varchar('line2', { length: 255 }),
+    /** Indian addresses are routinely found by landmark rather than number. */
+    landmark: varchar('landmark', { length: 200 }),
     city: varchar('city', { length: 120 }).notNull(),
     state: varchar('state', { length: 120 }).notNull(),
     postalCode: varchar('postal_code', { length: 24 }).notNull(),

@@ -21,11 +21,14 @@
     "db:check": "drizzle-kit check",
     "jobs:run": "tsx scripts/run-jobs.ts",
     "verify": "npm run typecheck && npm run lint && npm run test && npm run build",
-    "lint:fix": "eslint . --fix"
+    "lint:fix": "eslint . --fix",
+    "db:migrate:test": "APP_ENV=test tsx scripts/migrate.ts",
+    "db:seed:catalog": "tsx scripts/seed-catalog.ts",
+    "rbac:sync": "tsx scripts/rbac-sync.ts",
+    "rbac:check": "tsx scripts/rbac-sync.ts --check"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",
-    "@tanstack/react-query": "^5.108.7",
     "drizzle-orm": "^0.45.4",
     "framer-motion": "^14.14.0",
     "libphonenumber-js": "^1.13.18",
