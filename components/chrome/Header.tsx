@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Menu, Search, ShoppingBag, User, X } from 'lucide-react';
-import { site } from '@/lib/site';
+import { announcements, site } from '@/lib/site';
 import { useCart } from '@/components/cart/CartProvider';
 import SearchOverlay from '@/components/chrome/SearchOverlay';
 import Wordmark from '@/components/chrome/Wordmark';
@@ -49,6 +49,15 @@ export default function Header() {
   const [stuck, setStuck] = useState(false);
   const [menu, setMenu] = useState(false);
   const [search, setSearch] = useState(false);
+  const [line, setLine] = useState(0);
+
+  // The announcement bar cycles. One line at a time, slowly — it is ambient,
+  // not something a shopper should feel obliged to read.
+  useEffect(() => {
+    if (announcements.length < 2) return;
+    const id = setInterval(() => setLine((i) => (i + 1) % announcements.length), 5000);
+    return () => clearInterval(id);
+  }, []);
 
   // The announcement bar scrolls away; the nav row pins. Tracking this in
   // state (rather than `position: sticky` alone) is what lets the pinned row
@@ -79,9 +88,12 @@ export default function Header() {
       {/* Announcement — the only place the store speaks in its own voice
           before the customer has asked for anything. */}
       <div className="hidden border-b border-line-soft bg-black sm:block">
-        <div className="shell flex h-8 items-center justify-center">
-          <p className="font-sans text-[12px] uppercase tracking-label text-ink-dim">
-            {site.tagline}
+        <div className="shell flex h-9 items-center justify-center">
+          <p
+            key={line}
+            className="font-sans text-[12px] uppercase tracking-label text-ink-dim animate-fade-up"
+          >
+            {announcements[line] ?? site.tagline}
           </p>
         </div>
       </div>

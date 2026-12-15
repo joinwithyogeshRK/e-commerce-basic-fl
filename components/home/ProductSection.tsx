@@ -28,17 +28,24 @@ export default function ProductSection({
 
   return (
     <section className="shell py-16 lg:py-24">
-      <div className="mb-9 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          {eyebrow && <p className="eyebrow mb-2">{eyebrow}</p>}
-          <h2 className="font-display text-d-sm font-bold uppercase text-ink-bright sm:text-d-md">
-            {title}
-          </h2>
-        </div>
-        {href && (
+      {/* Centred, like the reference — these bands read as chapter titles,
+          not as left-aligned list headers. */}
+      <div className="mb-10 text-center">
+        {eyebrow && <p className="eyebrow mb-2.5">{eyebrow}</p>}
+        <h2 className="section-title">{title}</h2>
+      </div>
+
+      <div className="grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-5 xl:grid-cols-5">
+        {products.map((p, i) => (
+          <ProductCard key={p.id} product={p} priority={priority && i < 5} />
+        ))}
+      </div>
+
+      {href && (
+        <div className="mt-11 text-center">
           <Link
             href={href}
-            className="group inline-flex items-center gap-2 font-display text-[14px] font-bold uppercase tracking-[0.06em] text-ink-dim transition-colors hover:text-ink-bright"
+            className="group inline-flex items-center gap-2.5 border border-line-bright px-8 py-3.5 font-display text-[14px] font-bold uppercase tracking-[0.1em] text-ink-bright transition-colors duration-300 ease-silk hover:border-white hover:bg-white hover:text-black"
           >
             {hrefLabel}
             <ArrowRight
@@ -47,14 +54,8 @@ export default function ProductSection({
               className="transition-transform duration-300 ease-silk group-hover:translate-x-1"
             />
           </Link>
-        )}
-      </div>
-
-      <div className="grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-5 xl:grid-cols-5">
-        {products.map((p, i) => (
-          <ProductCard key={p.id} product={p} priority={priority && i < 5} />
-        ))}
-      </div>
+        </div>
+      )}
     </section>
   );
 }

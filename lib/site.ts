@@ -54,6 +54,37 @@ export const primaryNav = [
 ] as const;
 
 /**
+ * Bundle pricing tiers.
+ *
+ * The reference storefront's homepage is built around "any 2 for X, any 3 for
+ * Y". Reproducing that layout is fine; reproducing the *prices* is not, until
+ * a promotion engine exists to honour them. `features.bundleOffers` gates the
+ * price tiles only — the band, its headline and its category cards render
+ * either way, so the page keeps its shape and loses only the claim.
+ */
+export const bundleTiers: { label: string; total: string; each: string; best?: boolean }[] = [];
+
+/**
+ * The closing image band. Pure imagery, no claim attached, so it is safe to
+ * ship with placeholder photography.
+ */
+export const feed = [
+  { src: '/catalog/hoodie-shadow.jpg', alt: 'Hooded figure in a parking structure' },
+  { src: '/catalog/tee-street.jpg', alt: 'Street portrait' },
+  { src: '/catalog/jacket-storm.jpg', alt: 'Outerwear on a staircase' },
+  { src: '/catalog/pant-tactical.jpg', alt: 'Panelled trousers, seated' },
+  { src: '/catalog/crew-ash.jpg', alt: 'Crew neck, crouched' },
+  { src: '/catalog/jacket-night.jpg', alt: 'Jacket and beanie at night' },
+] as const;
+
+/** Rotating announcement lines. Nothing here promises anything operational. */
+export const announcements = [
+  'Built for the ones who do not blend in.',
+  'Short runs. Checked by hand.',
+  'New arrivals every month.',
+] as const;
+
+/**
  * Social accounts. Empty by default: the footer renders this list, so an
  * account appears on the site exactly when it exists, and never as a dead
  * icon that goes nowhere.

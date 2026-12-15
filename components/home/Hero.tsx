@@ -1,4 +1,3 @@
-import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { site } from '@/lib/site';
@@ -6,55 +5,39 @@ import { site } from '@/lib/site';
 /**
  * Opening statement.
  *
- * One oversized condensed line with a red full stop — the reference's
- * signature device, and the only place red appears without a price attached.
- * The image sits behind at low luminance so the type carries the contrast
- * rather than competing with it.
+ * Type on black, no image — the reference opens the same way, and it is the
+ * right call: a condensed grotesque at ~90px carries more weight on an empty
+ * ground than it does fighting a photograph. Imagery arrives one section
+ * later, full-bleed, where it has room.
+ *
+ * The red full stop is the one place red appears without a price behind it.
  */
 export default function Hero() {
   return (
-    <section className="relative isolate flex min-h-[76vh] items-center overflow-hidden bg-black lg:min-h-[86vh]">
-      <Image
-        src="/hero/models/model-male.webp"
-        alt=""
-        fill
-        priority
-        sizes="100vw"
-        className="object-cover object-[50%_30%] opacity-45"
-      />
-      {/* Two gradients, not one: a vertical wash to seat the type and a
-          bottom fade so the section hands off to the next without a seam. */}
-      <div
-        aria-hidden
-        className="absolute inset-0 bg-gradient-to-b from-black/85 via-black/55 to-black"
-      />
-
-      <div className="shell relative z-10 py-24 text-center lg:py-32">
-        <p className="eyebrow-red mb-5 flex items-center justify-center gap-2">
-          <span className="h-1.5 w-1.5 rounded-full bg-red" aria-hidden />
+    <section className="relative border-b border-line-soft bg-black">
+      <div className="shell flex min-h-[420px] flex-col items-center justify-center py-20 text-center lg:min-h-[460px]">
+        <p className="mb-6 font-sans text-[12px] uppercase tracking-wide3 text-ink-dim">
           {site.name}
         </p>
 
-        <h1 className="mx-auto max-w-5xl font-display text-[clamp(2.75rem,10vw,7.5rem)] font-bold uppercase leading-[0.88] tracking-[-0.015em] text-white">
-          Built to be
-          <br />
-          worn hard<span className="text-red">.</span>
+        <h1 className="font-display text-[clamp(2.75rem,9vw,5.6rem)] font-bold uppercase leading-[0.95] tracking-[0.015em] text-white">
+          Built to be worn hard<span className="text-red">.</span>
         </h1>
 
-        <p className="mx-auto mt-7 max-w-xl font-sans text-[15px] leading-relaxed text-ink">
-          Engineered fabrics, considered fit, finished properly. Made in short runs
-          and meant to outlast the season you bought it in.
+        <p className="mt-7 font-display text-[clamp(1rem,2.4vw,1.35rem)] font-bold text-ink-bright">
+          Engineered fabrics · Considered fit · Short runs
+        </p>
+        <p className="mt-1.5 font-sans text-[14px] text-ink-dim">
+          Made to outlast the season you bought it in.
         </p>
 
-        <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
-          <Link href="/shop" className="btn-primary">
-            Shop everything
-            <ArrowRight size={17} strokeWidth={2.25} />
-          </Link>
-          <Link href="/shop?sort=newest" className="btn-ghost">
-            New arrivals
-          </Link>
-        </div>
+        <Link
+          href="/shop"
+          className="mt-9 inline-flex items-center gap-3 border border-white px-9 py-4 font-display text-[15px] font-bold uppercase tracking-[0.14em] text-white transition-colors duration-300 ease-silk hover:bg-white hover:text-black"
+        >
+          Shop the range
+          <ArrowRight size={16} strokeWidth={2.25} />
+        </Link>
       </div>
     </section>
   );

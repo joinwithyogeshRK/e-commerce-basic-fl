@@ -96,7 +96,7 @@ export default function ProductCard({
 
   return (
     <article className="group relative">
-      <div className="relative overflow-hidden bg-surface-2">
+      <div className="relative overflow-hidden rounded-2xl bg-surface-2">
         <Link href={`/product/${product.slug}`} className="block" tabIndex={-1} aria-hidden>
           <div className="ratio-product relative">
             {product.primaryImageUrl ? (
@@ -118,7 +118,9 @@ export default function ProductCard({
           </div>
         </Link>
 
-        {off !== null && <span className="flag absolute left-0 top-0">{off}% off</span>}
+        {off !== null && (
+          <span className="flag absolute left-3 top-3 rounded-sm">{off}% off</span>
+        )}
 
         {/* Quick add. Sits over the image corner so the grid stays dense. */}
         <button

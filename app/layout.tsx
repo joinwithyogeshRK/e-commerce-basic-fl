@@ -7,6 +7,7 @@ import { CartProvider } from '@/components/cart/CartProvider';
 import Header from '@/components/chrome/Header';
 import Footer from '@/components/chrome/Footer';
 import CartDrawer from '@/components/cart/CartDrawer';
+import StickyCartBar from '@/components/cart/StickyCartBar';
 
 /** Condensed grotesque for everything structural — headings, prices, buttons. */
 const condensed = Roboto_Condensed({
@@ -49,6 +50,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </main>
             <Footer />
             <CartDrawer />
+            <StickyCartBar />
           </CartProvider>
         </ToastProvider>
       </body>
