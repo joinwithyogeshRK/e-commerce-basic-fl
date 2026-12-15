@@ -103,9 +103,35 @@ protection was lost** — `MockSmsProvider.send` already returns a hard failure
 when `isProduction`, so a code is never logged and never reported as
 delivered. `tests/unit/sms-mock-production-refusal.test.ts` proves it.
 
-**Consequence: sign-in does not work on the live site.** It fails with a clear
-error until `SMS_PROVIDER=fast2sms` and its credentials are set. Browsing,
-cart and checkout-quote all work.
+**Consequence: sign-in does not work on the live site.**
+
+The sentence that used to sit here — "it fails with a clear error" — was
+**wrong**, and the engineering session caught it. Verified against live on
+15 Dec:
+
+```
+POST /api/v1/auth/otp/request  ->  200
+{"ok":true,"data":{"phoneMasked":"+9198*****099",
+                   "expiresInSeconds":300,
+                   "resendAvailableInSeconds":60}}
+```
+
+The customer is told a code is on its way and that it expires in five
+minutes. No code was sent and none ever will be.
+
+`modules/identity/otp-service.ts` records the failure thoroughly — it writes
+`deliveryStatus: 'failed'`, `deliveryFailedAt`, `deliveryFailureReason`, an
+`otp_send_failed` auth event, and a log line — and then returns the success
+shape regardless, because the `return` block has no branch on
+`delivery.status`. The failure is perfectly observable from the inside and
+invisible from the outside.
+
+That is a silent false statement to a customer, and it breaks the standing
+constraint against claiming something happened that did not. It is queued as
+item 7 in `docs/HANDOFF-DEV-2026-12-15.md`.
+
+Browsing, cart and checkout-quote all work. `devCode` is correctly absent
+from the response, which confirms `APP_ENV=production` is set.
 
 ---
 
@@ -146,5 +172,5 @@ SMS_PROVIDER=mock       sign-in refuses at send; see §4
 and AI Gateway variables `neon deploy` pulled in. It is gitignored; the
 pre-Neon copy is at `.env.local.pre-neon.bak`.
 
-`.env.test` was **not** touched — the 617-test suite still runs against local
+`.env.test` was **not** touched — the suite (644 tests at time of writing) runs against local
 Docker Postgres, not Neon.

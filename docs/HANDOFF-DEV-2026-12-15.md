@@ -299,6 +299,38 @@ So item 6 is two fixes, and they belong together:
    The second one is independently worth doing — any transient 500 produces
    the same false empty bag, cold compute or not.
 
+### 7. A failed SMS send reports success to the customer
+
+**Found by the engineering session on 15 Dec. Severity: high — it is a silent
+false statement, not a missing feature.**
+
+`POST /api/v1/auth/otp/request` returns `200 {"ok":true, expiresInSeconds:
+300, resendAvailableInSeconds: 60}` even when delivery failed. Verified
+against live. A customer is told a code is coming and that it expires in five
+minutes; none was sent.
+
+`modules/identity/otp-service.ts` already knows. It writes
+`deliveryStatus: 'failed'`, `deliveryFailedAt`, `deliveryFailureReason`, an
+`otp_send_failed` auth event and a log line — then falls through to a `return`
+block with no branch on `delivery.status`.
+
+This is the mock provider's refusal today, but it is not a mock-only problem:
+a real Fast2SMS outage would behave identically. Fixing the credentials does
+**not** fix this.
+
+What to build: when delivery fails, say so. A `DEPENDENCY_UNAVAILABLE` naming
+the problem — "We could not send a code right now. Please try again shortly."
+— is honest and actionable.
+
+One thing to think about rather than assume: there is a real argument for not
+telling a caller whether an SMS reached a specific number, because it leaks
+whether that number exists. That argument does not cover this case — the
+failure here is total and systemic, not per-number — but if you distinguish
+the two, say which you did and why.
+
+Do not paper over it by removing `expiresInSeconds` from the response. The
+problem is the claim, not the field.
+
 ---
 
 ## Not in your queue
