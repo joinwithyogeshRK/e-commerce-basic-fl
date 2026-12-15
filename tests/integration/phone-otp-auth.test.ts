@@ -291,24 +291,96 @@ describe('phone + OTP authentication', () => {
 
   /* ---------------- delivery independence ---------------- */
 
-  it('still verifies when SMS delivery failed, and records the failure', async () => {
+  /**
+   * These two previously asserted that a failed send still returned a result.
+   * That was the behaviour, and it was the bug: the caller got
+   * `200 {"ok":true, expiresInSeconds: 300}` and waited for a code that was
+   * never sent. They are rewritten to assert the refusal, and the one
+   * invariant worth keeping from the old pair — verification does not depend
+   * on the delivery path — is kept below, because a provider `failed` can be
+   * a false negative.
+   *
+   * Driven by a provider stub that fails, never by mock mode, so these keep
+   * testing something the day Fast2SMS credentials arrive. A real outage
+   * produces the same `status: 'failed'`.
+   */
+
+  it('refuses the request when the provider rejects the send', async () => {
     sms.reset();
     sms.mode = 'fail';
-    const result = await requestOtp({ phone: PHONE });
-    const code = result.devCode!;
 
+    await expect(requestOtp({ phone: PHONE })).rejects.toMatchObject({
+      code: 'DEPENDENCY_UNAVAILABLE',
+    });
+  });
+
+  it('refuses when the provider throws, rather than failing as an internal error', async () => {
+    sms.reset();
+    sms.mode = 'throw';
+
+    // `sendSms` converts a thrown provider into `status: 'failed'`, so both
+    // failure modes must reach the customer as the same honest refusal — not
+    // as a 500.
+    await expect(requestOtp({ phone: PHONE })).rejects.toMatchObject({
+      code: 'DEPENDENCY_UNAVAILABLE',
+    });
+  });
+
+  it('tells the customer nothing about why delivery failed', async () => {
+    sms.reset();
+    sms.mode = 'fail';
+
+    const error = await requestOtp({ phone: PHONE }).catch((e) => e);
+
+    // 'carrier_rejected' is the stub's reason. A real one would name our
+    // provider or configuration; neither belongs in an unauthenticated
+    // response.
+    expect(error.message).toBe('We could not send a code right now. Please try again shortly.');
+    expect(JSON.stringify(error)).not.toContain('carrier_rejected');
+  });
+
+  it('still records the full forensic trail for the failed send', async () => {
+    sms.reset();
+    sms.mode = 'fail';
+    await requestOtp({ phone: PHONE, ip: '203.0.113.10' }).catch(() => {});
+
+    // Reporting the failure must not come at the cost of recording it: this
+    // row and this event are the only way to see a delivery outage.
     const [challenge] = await db().select().from(otpChallenges);
     expect(challenge.deliveryStatus).toBe('failed');
+    expect(challenge.deliveryFailureReason).toBe('carrier_rejected');
+    expect(challenge.deliveryFailedAt).toBeInstanceOf(Date);
 
-    // The code is valid regardless of carrier outcome — verification does not
-    // depend on the delivery path.
+    const events = await db().select().from(authEvents);
+    const failure = events.find((e) => e.eventType === 'otp_send_failed');
+    expect(failure).toBeDefined();
+    expect(failure!.success).toBe(false);
+  });
+
+  it('keeps the code valid, because a failed send can be a false negative', async () => {
+    sms.reset();
+    sms.mode = 'fail';
+    await requestOtp({ phone: PHONE }).catch(() => {});
+
+    // The invariant the old test protected. The challenge is not retired: if
+    // the customer did receive this code despite the provider reporting
+    // failure, it must still work.
+    const code = sms.lastCode()!;
+    expect(code).toBeTruthy();
     await expect(verifyOtp({ phone: PHONE, code })).resolves.toBeTruthy();
   });
 
-  it('does not throw when the provider itself throws', async () => {
+  it('answers a failing send identically for every number', async () => {
+    // The enumeration question, as an assertion. The refusal is a property of
+    // the gateway, not of the number, so it cannot be used to tell one number
+    // from another.
     sms.reset();
-    sms.mode = 'throw';
-    await expect(requestOtp({ phone: PHONE })).resolves.toBeTruthy();
+    sms.mode = 'fail';
+    const first = await requestOtp({ phone: PHONE }).catch((e) => e);
+    const second = await requestOtp({ phone: OTHER }).catch((e) => e);
+
+    expect(first.code).toBe(second.code);
+    expect(first.message).toBe(second.message);
   });
 
   /* ---------------- audit + lifecycle ---------------- */

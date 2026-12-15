@@ -129,10 +129,10 @@ export async function requestOtp(input: RequestOtpInput): Promise<RequestOtpResu
     })
     .returning({ id: otpChallenges.id });
 
-  // Delivery is a side effect. A failure here is logged and surfaced in the
-  // challenge row, but does not fail the request: the code is already valid,
-  // and reporting a provider error to an unauthenticated caller would leak
-  // infrastructure detail.
+  // Delivery failure is recorded below AND reported to the caller. The
+  // previous reasoning — that surfacing it would leak infrastructure detail —
+  // is answered at the throw site; what it produced in practice was a 200
+  // telling a customer a code was coming when none had been sent.
   const delivery = await sendSms({
     to: phone.e164,
     // Free-text form, used by providers that accept arbitrary content and by
@@ -180,6 +180,60 @@ export async function requestOtp(input: RequestOtpInput): Promise<RequestOtpResu
     challengeId: challenge.id,
     delivery: delivery.status,
   });
+
+  /**
+   * A code that was never sent is not a code the customer can enter.
+   *
+   * Everything above still runs: the challenge row carries
+   * `deliveryStatus: 'failed'` with its reason and timestamp, the
+   * `otp_send_failed` auth event is written, and `sms.delivery_failed` is
+   * logged. That forensic trail is the only way to see an outage, so this
+   * reports the failure as well as recording it, never instead of.
+   *
+   * On the enumeration argument. The concern is real in general: telling a
+   * caller whether an SMS reached a particular number can leak whether that
+   * number exists. It does not apply here, for two independent reasons.
+   *
+   *   1. `requestOtp` never looks a user up. A challenge is issued for any
+   *      well-formed number, registered or not, so the response carries no
+   *      account-existence signal to leak in the first place.
+   *   2. A send failure is never a function of whether the number is KNOWN to
+   *      us. It is either systemic — exhausted credits, a bad template, an
+   *      outage, an unconfigured provider — or a property of the number the
+   *      caller themselves supplied, such as a destination country we do not
+   *      serve. Neither tells them anything they did not already have.
+   *
+   * (An earlier version of this comment claimed the failure is never a
+   * property of the number at all. That is wrong: Fast2SMS refuses a
+   * non-Indian destination, which is per-number. It is still not an
+   * enumeration vector, for the reason above.)
+   *
+   * Known limitation, raised rather than guessed at: the message says "try
+   * again shortly", which is right for an outage and misleading for an
+   * unsupported destination country, where retrying will never help.
+   * `SmsResult.retryable` does not separate them — it marks both an
+   * unsupported country and an unconfigured provider as non-retryable, and
+   * those want opposite wording. The real fix is to reject an unsupported
+   * destination at the edge, before a challenge is issued, which is a
+   * different change from this one.
+   *
+   * What WOULD leak is the provider's own error text ("the mock SMS adapter
+   * is not permitted in production" names our configuration), so the message
+   * is fixed and generic. `delivery.error` stays in the row, the event and
+   * the log, which only staff can read.
+   *
+   * The challenge is deliberately NOT retired. `failed` is the provider
+   * rejecting the submission, but a false negative is possible, and
+   * verification has never depended on the delivery path — if the customer
+   * did receive this code it must still work. Retrying is governed by the
+   * ordinary resend cooldown, which returns `retryAfterSeconds`.
+   */
+  if (delivery.status === 'failed') {
+    throw new AppError(
+      'DEPENDENCY_UNAVAILABLE',
+      'We could not send a code right now. Please try again shortly.'
+    );
+  }
 
   return {
     phoneMasked: maskPhone(phone.e164),

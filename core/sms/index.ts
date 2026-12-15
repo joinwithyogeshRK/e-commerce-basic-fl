@@ -53,11 +53,13 @@ export function setSmsProvider(provider: SmsProvider | null): void {
 }
 
 /**
- * Sends and never throws.
+ * Sends and never throws: delivery failure is a value, not an exception.
  *
- * Delivery failure must not abort an OTP request that has already been
- * recorded — the challenge is valid regardless, and surfacing a provider error
- * to an unauthenticated caller would leak infrastructure detail.
+ * That keeps the decision with the caller rather than here. `requestOtp`
+ * records the failure and then refuses the request, because a customer told
+ * "your code is on its way" when nothing was sent is worse off than one told
+ * the service is unavailable. A provider's own error text never reaches that
+ * caller — it stays in the challenge row, the auth event and this log.
  */
 export async function sendSms(message: SmsMessage): Promise<SmsResult> {
   const provider = getSmsProvider();

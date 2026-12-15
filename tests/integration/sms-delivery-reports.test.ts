@@ -77,7 +77,8 @@ describe('SMS delivery reports', () => {
   it('records a provider rejection as failed with a reason', async () => {
     sms.reset();
     sms.mode = 'fail';
-    await requestOtp({ phone: PHONE });
+    // Refuses the caller now (item 7); this test is about what gets written.
+    await requestOtp({ phone: PHONE }).catch(() => {});
     const [row] = await db().select().from(otpChallenges).where(eq(otpChallenges.phoneE164, PHONE));
 
     expect(row.deliveryStatus).toBe('failed');

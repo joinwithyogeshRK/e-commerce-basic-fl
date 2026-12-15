@@ -36,7 +36,11 @@ describe('international destinations and provider timeouts', () => {
     vi.stubGlobal('fetch', fetchSpy);
     setSmsProvider(new Fast2SmsProvider());
 
-    await requestOtp({ phone: UK });
+    // Refuses now (item 7) — the recording assertions below are what this
+    // test is about and are unchanged.
+    await expect(requestOtp({ phone: UK })).rejects.toMatchObject({
+      code: 'DEPENDENCY_UNAVAILABLE',
+    });
 
     const [row] = await db().select().from(otpChallenges).where(eq(otpChallenges.phoneE164, UK));
     expect(row.deliveryStatus).toBe('failed');
@@ -53,7 +57,9 @@ describe('international destinations and provider timeouts', () => {
     vi.stubGlobal('fetch', fetchSpy);
     setSmsProvider(new Fast2SmsProvider());
 
-    await requestOtp({ phone });
+    // The refusal is incidental here; what this asserts is that the stored
+    // number is never mangled and the carrier is never called.
+    await requestOtp({ phone }).catch(() => {});
     const [row] = await db().select().from(otpChallenges).where(eq(otpChallenges.phoneE164, phone));
 
     expect(row.phoneE164).toBe(phone);
@@ -113,7 +119,11 @@ describe('international destinations and provider timeouts', () => {
     );
     setSmsProvider(new Fast2SmsProvider());
 
-    await expect(requestOtp({ phone: INDIA })).resolves.toBeTruthy();
+    // Not a crash, and no longer a false success: the caller is told the
+    // code could not be sent, and the failure is still recorded below.
+    await expect(requestOtp({ phone: INDIA })).rejects.toMatchObject({
+      code: 'DEPENDENCY_UNAVAILABLE',
+    });
 
     const [row] = await db().select().from(otpChallenges).where(eq(otpChallenges.phoneE164, INDIA));
     expect(row.deliveryStatus).toBe('failed');
