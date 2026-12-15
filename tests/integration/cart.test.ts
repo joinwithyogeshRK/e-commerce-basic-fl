@@ -624,7 +624,9 @@ describe('generic variant options in the cart', () => {
         sku: `STRAP-${randomBytes(3).toString('hex')}`,
         price: '620.00',
         compareAtPrice: null,
-        currency: 'INR',
+        // Matches the fixture product's currency; this test is about
+        // option display, not money.
+        currency: 'USD',
         options: { strap: 'Leather' },
         weightGrams: null,
         isActive: true,
@@ -652,7 +654,9 @@ describe('generic variant options in the cart', () => {
         sku: `HEX-${randomBytes(3).toString('hex')}`,
         price: '100.00',
         compareAtPrice: null,
-        currency: 'INR',
+        // Matches the fixture product's currency; this test is about
+        // option display, not money.
+        currency: 'USD',
         options: { color: 'Sand', colorHex: '#e4d3b8' },
         weightGrams: null,
         isActive: true,

@@ -15,7 +15,7 @@ import {
 import { resolvePrimaryWarehouseId } from '@/modules/inventory/availability';
 import { getAddress, toAddressSnapshot } from '@/modules/identity/address-service';
 import { recordAudit } from '@/modules/platform/audit-service';
-import { computeTotals, revalidateCartLines } from './checkout-service';
+import { assertOneCurrency, computeTotals, revalidateCartLines } from './checkout-service';
 import { getCheckoutPolicy, requireConfiguredCheckout } from './checkout-config';
 import type { Tx } from '@/core/db/client';
 
@@ -175,6 +175,12 @@ export async function placeOrder(input: PlaceOrderInput, tx: Tx): Promise<Placed
   if (!reservation.ok) throw reservation.error;
 
   /* ---------- 5. price from the configured policy ---------- */
+  // Refuses before anything is written. `computeTotals` asserts this too, but
+  // the order row reads `currency` separately from the totals it stores, so
+  // the guard is stated here as well: a mixed bag must not reach the INSERT
+  // under any path, because what it would persist is a `grand_total` summed
+  // across currencies under a label taken from whichever line sorted first.
+  const orderCurrency = assertOneCurrency(lines);
   const totals = computeTotals(lines, policy);
 
   /* ---------- 6. persist ---------- */
@@ -188,7 +194,7 @@ export async function placeOrder(input: PlaceOrderInput, tx: Tx): Promise<Placed
       phone: input.phone ?? (address.phone as string),
       status: 'pending',
       paymentStatus: 'unpaid',
-      currency: lines[0].currency,
+      currency: orderCurrency ?? lines[0].currency,
       subtotal: totals.subtotal,
       discountTotal: totals.discountTotal,
       shippingTotal: totals.shippingTotal,

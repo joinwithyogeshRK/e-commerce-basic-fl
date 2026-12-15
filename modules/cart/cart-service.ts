@@ -2,7 +2,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { getDb, type Executor, type Tx } from '@/core/db/client';
 import { withTransaction } from '@/core/db/transaction';
 import { AppError } from '@/core/errors/app-error';
-import type { Minor } from '@/core/money';
+import { mixedCurrencyMessage, resolveSingleCurrency, type Minor } from '@/core/money';
 import { log } from '@/core/observability/context';
 import { productVariants, products } from '@/modules/catalog/schema';
 import { inventory } from '@/modules/inventory/schema';
@@ -253,6 +253,50 @@ export async function addToCart(
  * Exported so the wishlist move can perform its add inside the SAME
  * transaction rather than calling `addToCart`, which would open a second one.
  */
+/**
+ * A cart holds one currency.
+ *
+ * `Minor` carries no currency, so every subtotal in this module is a plain
+ * `reduce` over line totals. Nothing stopped a ₹220 line and a $165 line
+ * sharing a cart, and the sum then read "385" under whichever label line [0]
+ * happened to carry. Refusing the add is the only point at which the customer
+ * can still be told something useful; after that the bag is already wrong.
+ *
+ * The cart row's own `currency` is not the reference — it is written as 'INR'
+ * when the cart is created, so comparing against it would reject the first
+ * USD item into an empty bag. The established currency is whatever the
+ * surviving lines actually hold; an empty cart adopts the first line's.
+ */
+export async function assertCartCurrency(
+  cartId: string,
+  currency: string,
+  tx: Tx
+): Promise<void> {
+  const rows = await tx
+    .select({ currency: cartItems.currency })
+    .from(cartItems)
+    .where(eq(cartItems.cartId, cartId));
+
+  const agreement = resolveSingleCurrency(rows.map((r) => r.currency));
+
+  if (!agreement.ok) {
+    // Pre-existing mixed cart: say so rather than adding to the confusion.
+    throw AppError.validation(mixedCurrencyMessage(agreement.currencies));
+  }
+
+  if (agreement.currency === null) {
+    // First line decides. Keep the cart row in step so later reads agree.
+    await tx.update(carts).set({ currency }).where(eq(carts.id, cartId));
+    return;
+  }
+
+  if (agreement.currency !== currency) {
+    throw AppError.validation(
+      `Your bag is priced in ${agreement.currency} and this item is priced in ${currency}. Place a separate order, or empty the bag first.`
+    );
+  }
+}
+
 export async function applyAddToCart(
   owner: Owner,
   input: { variantId: string; quantity: number },
@@ -260,6 +304,7 @@ export async function applyAddToCart(
 ): Promise<{ cartId: string; variantId: string; quantity: number }> {
     const variant = await loadAddableVariant(input.variantId, tx);
     const cartId = await ensureCart(owner, tx);
+    await assertCartCurrency(cartId, variant.currency, tx);
 
     const [existing] = await tx
       .select({ quantity: cartItems.quantity })

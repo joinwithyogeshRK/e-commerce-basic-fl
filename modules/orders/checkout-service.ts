@@ -3,8 +3,10 @@ import { getDb, type Executor } from '@/core/db/client';
 import { AppError } from '@/core/errors/app-error';
 import {
   add,
+  mixedCurrencyMessage,
   multiplyByQuantity,
   percentOf,
+  resolveSingleCurrency,
   subtract,
   toNumericString,
   zero,
@@ -50,7 +52,13 @@ export type CheckoutIssue = {
   variantId: string;
   sku: string | null;
   productTitle: string | null;
-  reason: 'withdrawn' | 'untracked' | 'out_of_stock' | 'insufficient_stock' | 'price_changed';
+  reason:
+    | 'withdrawn'
+    | 'untracked'
+    | 'out_of_stock'
+    | 'insufficient_stock'
+    | 'price_changed'
+    | 'currency_mismatch';
   message: string;
   /** Present for stock issues. */
   available?: number;
@@ -246,6 +254,31 @@ export async function revalidateCartLines(
     });
   }
 
+  /**
+   * One currency per order.
+   *
+   * `computeTotals` adds `lineSubtotal`s with `add()`, which takes `Minor` —
+   * a branded integer carrying no currency — so a mixed set would sum to a
+   * number in no currency at all and then have shipping and tax applied to
+   * it. Reported as a blocking issue rather than thrown: the quote's job is
+   * to tell the customer everything that is wrong with the bag at once, and
+   * `placeOrder` refuses independently.
+   */
+  const agreement = resolveSingleCurrency(lines.map((l) => l.currency));
+  if (!agreement.ok) {
+    const bag = agreement.currencies[0];
+    for (const l of lines) {
+      if (l.currency === bag) continue;
+      issues.push({
+        variantId: l.variantId,
+        sku: l.sku,
+        productTitle: l.productTitle,
+        reason: 'currency_mismatch',
+        message: `Priced in ${l.currency}; the rest of this bag is in ${bag}. Remove it to continue.`,
+      });
+    }
+  }
+
   return { lines, issues };
 }
 
@@ -258,6 +291,22 @@ export type OrderTotals = {
 };
 
 /**
+ * Refuses a line set that spans currencies.
+ *
+ * Deliberately a throw, and deliberately separate from the quote's issue
+ * list: this sits underneath `computeTotals` and `placeOrder`, the two places
+ * that turn lines into a payable amount, so no caller can produce a total or
+ * an `orders` row from a mixed bag by taking a different route in.
+ */
+export function assertOneCurrency(lines: readonly { currency: string }[]): string | null {
+  const agreement = resolveSingleCurrency(lines.map((l) => l.currency));
+  if (!agreement.ok) {
+    throw AppError.validation(mixedCurrencyMessage(agreement.currencies));
+  }
+  return agreement.currency;
+}
+
+/**
  * Computes order totals from a configured policy.
  *
  * Integer minor units throughout — no floating point touches a money value.
@@ -266,6 +315,7 @@ export type OrderTotals = {
  */
 export function computeTotals(lines: CheckoutLine[], policy: CheckoutPolicy): OrderTotals {
   requireConfiguredCheckout(policy);
+  assertOneCurrency(lines);
 
   const subtotal = lines.length > 0 ? add(...lines.map((l) => l.lineSubtotal)) : zero;
 
@@ -329,17 +379,26 @@ export async function quoteCheckout(
   const { lines, issues } = await revalidateCartLines(cart.id, db);
   const policy = getCheckoutPolicy();
 
-  const totals = policy.configured
-    ? computeTotals(lines, policy)
-    : {
-        subtotal: lines.length > 0 ? add(...lines.map((l) => l.lineSubtotal)) : zero,
-        discountTotal: zero,
-        // Not "zero because free" — unknown. The UI must render these as
-        // undetermined, which is why `placeable` is false.
-        shippingTotal: zero,
-        taxTotal: zero,
-        grandTotal: zero,
-      };
+  // A bag spanning currencies has no subtotal to state, let alone a total.
+  // `computeTotals` would throw on it — correct underneath an order, wrong
+  // here, where the customer needs a quote that names the offending line
+  // rather than a request that fails. So the undetermined branch is taken,
+  // the issue is already on the list, and `placeable` is already false.
+  const currencyAgreed = resolveSingleCurrency(lines.map((l) => l.currency)).ok;
+
+  const totals =
+    policy.configured && currencyAgreed
+      ? computeTotals(lines, policy)
+      : {
+          subtotal:
+            currencyAgreed && lines.length > 0 ? add(...lines.map((l) => l.lineSubtotal)) : zero,
+          discountTotal: zero,
+          // Not "zero because free" — unknown. The UI must render these as
+          // undetermined, which is why `placeable` is false.
+          shippingTotal: zero,
+          taxTotal: zero,
+          grandTotal: zero,
+        };
 
   const blocking = issues.filter((i) => i.reason !== 'price_changed');
 
@@ -347,10 +406,12 @@ export async function quoteCheckout(
     cartId: cart.id,
     lines,
     issues,
+    // Safe to read from [0] only because a disagreement has already been
+    // turned into a blocking issue above, which makes `placeable` false.
     currency: lines[0]?.currency ?? cart.currency,
     ...totals,
     policy,
-    placeable: policy.configured && lines.length > 0 && blocking.length === 0,
+    placeable: policy.configured && currencyAgreed && lines.length > 0 && blocking.length === 0,
   };
 }
 

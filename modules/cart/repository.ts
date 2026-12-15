@@ -1,6 +1,6 @@
 import { desc, eq, sql } from 'drizzle-orm';
 import { getDb, type Executor } from '@/core/db/client';
-import type { Minor } from '@/core/money';
+import { resolveSingleCurrency, type Minor } from '@/core/money';
 import { productImages, productVariants, products } from '@/modules/catalog/schema';
 import { inventory } from '@/modules/inventory/schema';
 import { availableSql } from '@/modules/inventory/availability';
@@ -143,6 +143,29 @@ export async function getCartView(owner: Owner, exec: Executor = db()): Promise<
     .where(eq(cartItems.cartId, cartId))
     .orderBy(desc(cartItems.createdAt));
 
+  /**
+   * Which currency this bag is in, when the rows do not agree.
+   *
+   * Agreement is the normal case and keeps its existing behaviour exactly.
+   * A disagreement is a data fault — `assertCartCurrency` now refuses to
+   * create one — but carts assembled before that guard existed still have to
+   * render, and the customer has to be able to repair them. So rather than
+   * labelling the sum with whichever row sorted first, one currency is held
+   * to be the bag's and every line outside it is flagged as an issue. Flagged
+   * lines already contribute nothing to the subtotal and already set
+   * `hasIssues`, which is already what blocks checkout.
+   *
+   * The cart row wins when any line agrees with it, because `addToCart` keeps
+   * it in step with the first line added; otherwise the newest line does, so
+   * the choice is deterministic either way and never depends on row order.
+   */
+  const agreement = resolveSingleCurrency(rows.map((r) => r.currency));
+  const bagCurrency = agreement.ok
+    ? agreement.currency
+    : rows.some((r) => r.currency === cart?.currency)
+      ? (cart?.currency ?? null)
+      : (rows[0]?.currency ?? null);
+
   const lines: CartLineView[] = rows.map((r) => {
     const withdrawn =
       !!r.variantDeletedAt ||
@@ -155,7 +178,12 @@ export async function getCartView(owner: Owner, exec: Executor = db()): Promise<
     let availability: CartLineView['availability'] = 'ok';
     let issue: string | null = null;
 
-    if (withdrawn) {
+    if (!agreement.ok && r.currency !== bagCurrency) {
+      // Not "out of stock" — the item is fine, it just cannot be added to this
+      // total. Naming both currencies is what makes the fix obvious.
+      availability = 'unavailable';
+      issue = `Priced in ${r.currency}; this bag is in ${bagCurrency}. Remove it to continue.`;
+    } else if (withdrawn) {
       availability = 'unavailable';
       issue = 'No longer available.';
     } else if (available === null) {
@@ -201,7 +229,7 @@ export async function getCartView(owner: Owner, exec: Executor = db()): Promise<
   return {
     cartId,
     version: cart?.version ?? 1,
-    currency: lines[0]?.currency ?? cart?.currency ?? 'INR',
+    currency: bagCurrency ?? cart?.currency ?? 'INR',
     lines,
     subtotal,
     totalQuantity: lines.reduce((n, l) => n + l.quantity, 0),

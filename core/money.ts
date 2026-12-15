@@ -93,3 +93,39 @@ export function allocate(amount: Minor, weights: number[]): Minor[] {
   }
   return shares.map(minor);
 }
+
+/* ------------------------------------------------------------------ *
+ *  Currency agreement
+ * ------------------------------------------------------------------ */
+
+/**
+ * The guard that `Minor` cannot provide.
+ *
+ * `Minor` is a branded integer with no currency in the type, so `add()` will
+ * happily sum 220 paise and 165 cents into "385" of nothing. Every place that
+ * totals a collection of amounts must therefore establish, at runtime, that
+ * the collection speaks one currency.
+ *
+ * Returning a result rather than throwing is deliberate: a cart that already
+ * holds two currencies is a data fault the customer still has to be able to
+ * see and repair, so the read path needs to describe the problem while the
+ * write path refuses it.
+ *
+ * `currencies` is sorted and de-duplicated so an error message and a test
+ * assertion do not depend on row order.
+ */
+export type CurrencyAgreement =
+  | { ok: true; currency: string | null }
+  | { ok: false; currencies: string[] };
+
+export function resolveSingleCurrency(values: readonly string[]): CurrencyAgreement {
+  const distinct = [...new Set(values)].sort();
+  if (distinct.length === 0) return { ok: true, currency: null };
+  if (distinct.length === 1) return { ok: true, currency: distinct[0] };
+  return { ok: false, currencies: distinct };
+}
+
+/** Message shared by every refusal, so the wording cannot drift between them. */
+export function mixedCurrencyMessage(currencies: readonly string[]): string {
+  return `This bag contains prices in more than one currency (${currencies.join(', ')}). Remove the items that do not match and try again.`;
+}

@@ -49,16 +49,16 @@ export type ShopData = {
   collections: { slug: string; title: string; productCount: number }[];
   shown: number;
   nextCursor: string | null;
-  currency: string;
 };
 
-/**
- * Currency used when a page has no products to read one from (an empty
- * listing). INR, matching the schema default and the launch market — a
- * fallback that disagreed with the column default would label an empty page
- * in a currency the store does not sell in.
+/*
+ * A listing-level `currency` used to live here, derived as
+ * `items[0]?.currency` — the same take-[0]-and-apply-it-to-the-collection
+ * shape as the cart bug. It was removed rather than corrected: no consumer
+ * ever read it. `ProductCard` renders each price with that product's own
+ * `currency`, which is the only label that can be right for a listing whose
+ * rows could in principle differ.
  */
-const DEFAULT_CURRENCY = 'INR';
 
 export async function loadShopData(query: ProductListQuery): Promise<ShopData> {
   const [listing, tree, cols] = await Promise.all([
@@ -77,7 +77,6 @@ export async function loadShopData(query: ProductListQuery): Promise<ShopData> {
     })),
     shown: listing.items.length,
     nextCursor: listing.nextCursor,
-    currency: listing.items[0]?.currency ?? DEFAULT_CURRENCY,
   };
 }
 
@@ -101,7 +100,6 @@ export async function loadSearchData(
     })),
     shown: result.items.length,
     nextCursor: result.nextCursor,
-    currency: result.items[0]?.currency ?? DEFAULT_CURRENCY,
     strategy: result.strategy,
   };
 }

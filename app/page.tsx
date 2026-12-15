@@ -66,12 +66,18 @@ export default async function HomePage() {
   );
 
   const bandCards: BandCard[] = liveCategories.map((c, i) => {
-    const lowest = cheapest[i]?.products[0]?.minPrice;
+    // Price and currency are read from the SAME product. They used to be
+    // taken from different places — the amount from `products[0]`, the label
+    // from a listing-level field — which is the same mistake that let a cart
+    // add rupees to dollars.
+    const cheapestProduct = cheapest[i]?.products[0];
     return {
       label: c.name,
       href: `/category/${c.slug}`,
       image: CATEGORY_IMAGE[c.slug] ?? FALLBACK_IMAGE,
-      from: lowest ? money(Number(lowest) / 100, cheapest[i].currency) : null,
+      from: cheapestProduct?.minPrice
+        ? money(Number(cheapestProduct.minPrice) / 100, cheapestProduct.currency)
+        : null,
     };
   });
 

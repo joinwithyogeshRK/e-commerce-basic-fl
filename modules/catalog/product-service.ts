@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { Tx } from '@/core/db/client';
 import { sqlState, violatedConstraint, withTransaction } from '@/core/db/transaction';
 import { AppError } from '@/core/errors/app-error';
@@ -176,12 +176,51 @@ async function setCollections(productId: string, collectionIds: string[], tx: Tx
     .values(unique.map((collectionId, i) => ({ productId, collectionId, position: i })));
 }
 
+/**
+ * A variant's currency must equal its product's.
+ *
+ * `products.currency` is what the listing renders and what
+ * `recomputeProductPricing` maintains; `product_variants.currency` is what the
+ * cart, the quote and the order row carry. Nothing previously tied the two
+ * together, so they drifted — and a cart assembled from drifted rows totals
+ * across currencies. Enforced here because this is the one insert path both
+ * `createProduct` and `addVariant` share.
+ *
+ * A CHECK constraint would be stronger, but Postgres CHECK cannot read another
+ * table; the database-level equivalent is a trigger or a composite foreign key
+ * on (product_id, currency), which needs a migration and a unique index to
+ * point at. Service-level for now — see docs/ARCHITECTURE.md §33.
+ */
+async function assertVariantCurrency(
+  productId: string,
+  currencies: readonly string[],
+  tx: Tx
+): Promise<void> {
+  const distinct = [...new Set(currencies)];
+  if (distinct.length === 0) return;
+
+  const [product] = await tx
+    .select({ currency: products.currency })
+    .from(products)
+    .where(eq(products.id, productId))
+    .limit(1);
+  if (!product) throw AppError.notFound('product');
+
+  const wrong = distinct.filter((c) => c !== product.currency);
+  if (wrong.length > 0) {
+    throw AppError.validation(
+      `A variant must be priced in the product's currency (${product.currency}). Received: ${wrong.join(', ')}.`
+    );
+  }
+}
+
 async function insertVariants(
   productId: string,
   variants: CreateVariantInput[],
   tx: Tx
 ): Promise<void> {
   if (variants.length === 0) return;
+  await assertVariantCurrency(productId, variants.map((v) => v.currency), tx);
   try {
     await tx.insert(productVariants).values(
       variants.map((v, i) => ({
@@ -323,7 +362,29 @@ export async function updateProduct(productId: string, input: UpdateProductInput
       if (input.description !== undefined) values.description = input.description;
       if (input.productType !== undefined) values.productType = input.productType;
       if (input.brandId !== undefined) values.brandId = input.brandId;
-      if (input.currency !== undefined) values.currency = input.currency;
+      if (input.currency !== undefined) {
+        // Refused rather than cascaded. Rewriting every variant's currency
+        // would leave the numbers untouched and silently restate a 220 USD
+        // variant as 220 INR — a different amount of money. Repricing is the
+        // administrator's decision, so this reports what is in the way.
+        const [stuck] = await tx
+          .select({ sku: productVariants.sku, currency: productVariants.currency })
+          .from(productVariants)
+          .where(
+            and(
+              eq(productVariants.productId, productId),
+              isNull(productVariants.deletedAt),
+              ne(productVariants.currency, input.currency)
+            )
+          )
+          .limit(1);
+        if (stuck) {
+          throw AppError.validation(
+            `Variant ${stuck.sku} is priced in ${stuck.currency}. Reprice every variant before changing the product currency to ${input.currency}.`
+          );
+        }
+        values.currency = input.currency;
+      }
       if (input.seoTitle !== undefined) values.seoTitle = input.seoTitle;
       if (input.seoDescription !== undefined) values.seoDescription = input.seoDescription;
 
@@ -594,7 +655,10 @@ export async function updateVariant(
       if (input.compareAtPrice !== undefined) {
         values.compareAtPrice = input.compareAtPrice ? fromNumericString(input.compareAtPrice) : null;
       }
-      if (input.currency !== undefined) values.currency = input.currency;
+      if (input.currency !== undefined) {
+        await assertVariantCurrency(productId, [input.currency], tx);
+        values.currency = input.currency;
+      }
       if (input.options !== undefined) values.options = input.options;
       if (input.weightGrams !== undefined) values.weightGrams = input.weightGrams;
       if (input.isActive !== undefined) values.isActive = input.isActive;
@@ -742,7 +806,16 @@ export async function ensureDefaultVariant(
       return await withTransaction(
         async (tx) => {
           const [product] = await tx
-            .select({ id: products.id, slug: products.slug, deletedAt: products.deletedAt })
+            .select({
+              id: products.id,
+              slug: products.slug,
+              deletedAt: products.deletedAt,
+              // Inherited below. Omitting it let the column default ('INR')
+              // stand while the product said something else, which is how the
+              // seeded cashmere scarf ended up as a ₹220 variant on a USD
+              // product and rendered as "$220.00" in the listing.
+              currency: products.currency,
+            })
             .from(products)
             .where(eq(products.id, productId))
             .limit(1);
@@ -770,6 +843,7 @@ export async function ensureDefaultVariant(
               compareAtPrice: input.compareAtPrice
                 ? fromNumericString(input.compareAtPrice)
                 : null,
+              currency: product.currency,
               // No options: this is precisely what marks it as the product's
               // single, unchoosable variant, and what the storefront reads to
               // decide not to render a selector.

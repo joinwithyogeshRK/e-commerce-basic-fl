@@ -13,6 +13,15 @@ import { productVariants, products } from './schema';
  *
  * The aggregate runs in Postgres on `numeric`, never in JavaScript on floats,
  * so the stored range is exactly a value some variant really has.
+ *
+ * `currency` belongs to the same cache and was omitted from it, so the field
+ * the listing renders drifted from the variants it claims to describe: the
+ * seeded cashmere scarf served `220.00 USD` on a variant priced `220.00 INR`.
+ * It is recomputed here on one condition — the active variants must agree.
+ * With zero variants there is nothing to derive from, and with several
+ * currencies there is no single right answer, so in both cases the stored
+ * value is left alone and `assertVariantCurrency` is what prevents the
+ * disagreement arising in the first place.
  */
 export async function recomputeProductPricing(productId: string, tx: Tx): Promise<void> {
   await tx.execute(sql`
@@ -20,12 +29,14 @@ export async function recomputeProductPricing(productId: string, tx: Tx): Promis
     set min_price = agg.min_price,
         max_price = agg.max_price,
         on_sale   = agg.on_sale,
+        currency  = coalesce(agg.currency, p.currency),
         updated_at = now()
     from (
       select
         min(v.price)  as min_price,
         max(v.price)  as max_price,
-        coalesce(bool_or(v.compare_at_price is not null and v.compare_at_price > v.price), false) as on_sale
+        coalesce(bool_or(v.compare_at_price is not null and v.compare_at_price > v.price), false) as on_sale,
+        case when count(distinct v.currency) = 1 then min(v.currency) end as currency
       from ${productVariants} v
       where v.product_id = ${productId}
         and v.is_active = true
