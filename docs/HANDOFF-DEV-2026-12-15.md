@@ -137,19 +137,46 @@ in `modules/cart` or `modules/orders`:
 - `modules/orders/checkout-service.ts:350` — same pattern.
 - Both subtotals `reduce` over `Number(l.lineTotal)` regardless of currency.
 
+**Three more sites found in a follow-up audit for this pattern. They were not
+in the first version of this item.**
+
+- **`modules/orders/order-service.ts:191` — `currency: lines[0].currency` is
+  the order INSERT.** This is the worst of them: a mixed cart does not merely
+  display a wrong number, it **writes an `orders` row** whose `grand_total`
+  was summed across currencies and whose `currency` was picked from whichever
+  line sorted first. The bug reaches durable storage and a payable amount.
+- **`products.currency` is never recomputed from its variants.**
+  `recomputeProductPricing` (`modules/catalog/pricing.ts:17`) refreshes
+  `min_price`, `max_price` and `on_sale` on every variant write — but not
+  `currency`, despite `schema.ts:154` describing the group as "denormalised
+  from active variants; recomputed on variant write". So the field drifts and
+  nothing corrects it.
+
+  Confirmed live: `/api/v1/catalog/products` reports
+  `drift-cashmere-scarf` as **`220.00 USD`** when its only variant is
+  `220.00 INR`. Customers are shown a dollar sign on a rupee price, on the
+  listing, right now.
+- `modules/catalog/page-data.ts:80` and `:104` — listing-level
+  `items[0]?.currency`, same shape, lowest impact of the three.
+
 What to build:
 
 1. **Refuse the add.** `addToCart` rejects a variant whose currency differs
    from the cart's established currency. Use the existing error taxonomy —
    this is a `VALIDATION_FAILED`/`CONFLICT`, with a message a customer can
    act on.
-2. **Refuse to price.** `getCartView` and the checkout quote must not quote a
-   mixed cart. If one exists, that is a data fault: surface it as an issue on
+2. **Refuse to price, and refuse to persist.** `getCartView`, the checkout
+   quote **and `placeOrder`** must not accept a mixed cart. If one exists, that is a data fault: surface it as an issue on
    the cart, do not silently pick `lines[0]`. A number nobody can honour is
    worse than an error.
-3. **Stop it at the source.** A variant's currency must equal its product's
-   currency on write. Service-level validation is enough for now; a CHECK
-   constraint is better but needs a migration — your call, say which you did.
+3. **Stop it at the source.** Two parts:
+   - A variant's currency must equal its product's currency on write.
+     Service-level validation is enough for now; a CHECK constraint is better
+     but needs a migration — your call, say which you did.
+   - Add `currency` to `recomputeProductPricing` so the denormalised field
+     cannot drift from the variants it claims to be derived from. Without
+     this, the listing keeps mislabelling prices even after the cart is
+     guarded.
 4. **Then** fix the seed so the dev catalogue is single-currency.
 
 Tests must cover: mixed add rejected, a mixed cart refuses to quote, and
