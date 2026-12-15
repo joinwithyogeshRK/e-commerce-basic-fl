@@ -118,12 +118,22 @@ function load(): ServerEnv {
     // Defaulting to localhost in production would publish localhost canonical
     // URLs to every crawler, so it must be set explicitly.
     if (!process.env.APP_BASE_URL) missing.push('APP_BASE_URL');
-    // Mock delivery logs codes instead of sending them. Allowing it outside
-    // development would mean nobody can sign in — discovered only in the wild.
+    // Mock delivery logs codes instead of sending them, so it must never be
+    // the live path. The refusal is enforced at send time, inside
+    // `MockSmsProvider.send`, which returns a hard failure when
+    // `isProduction` — a code is never logged and never treated as sent.
+    //
+    // This used to throw here instead, at module load. That took the whole
+    // deployment down rather than the one capability affected: a catalogue
+    // that nobody needs to sign in to browse could not be published at all
+    // until SMS credentials existed. Failing at the operation keeps the
+    // protection and loses the collateral damage — sign-in returns an error
+    // naming the problem, everything else serves.
     if (e.SMS_PROVIDER === 'mock' || e.SMS_MOCK_MODE) {
-      throw new Error(
-        `Mock SMS delivery cannot be used when APP_ENV=${e.APP_ENV}. ` +
-          'Set SMS_MOCK_MODE=false and SMS_PROVIDER to a real provider (e.g. fast2sms).'
+      console.warn(
+        `[env] SMS is in mock mode while APP_ENV=${e.APP_ENV}. ` +
+          'Sign-in will fail until SMS_PROVIDER is set to a real provider ' +
+          '(e.g. fast2sms) with its credentials. Browsing is unaffected.'
       );
     }
 

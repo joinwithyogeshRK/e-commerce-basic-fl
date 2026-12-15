@@ -11,3 +11,4 @@ next-env.d.ts
 
 # Local database volume / test artefacts
 .vitest-cache
+.neon
