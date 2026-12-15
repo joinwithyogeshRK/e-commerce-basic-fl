@@ -179,7 +179,7 @@ export default function ProductCard({
       </div>
 
       <div className="pt-3">
-        <h3 className="truncate font-sans text-[13.5px] font-medium normal-case tracking-normal text-ink-bright">
+        <h3 className="card-title">
           <Link href={`/product/${product.slug}`} className="transition-colors hover:text-red">
             {/* Stretched link: the whole card is clickable, but only this is
                 the accessible name. */}
@@ -189,13 +189,13 @@ export default function ProductCard({
         </h3>
 
         <div className="mt-1.5 flex items-baseline gap-2">
-          <span className="font-display text-[16px] font-bold text-ink-bright">
+          <span className="card-price">
             {min !== null && max !== null && max !== min
               ? priceRange(min, max, product.currency)
               : money(min ?? 0, product.currency)}
           </span>
           {off !== null && compareAt !== null && (
-            <span className="font-sans text-[12.5px] text-ink-faint line-through">
+            <span className="font-sans text-[13px] text-ink-faint line-through">
               {money(compareAt, product.currency)}
             </span>
           )}

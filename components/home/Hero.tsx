@@ -33,7 +33,7 @@ export default function Hero() {
 
         <Link
           href="/shop"
-          className="mt-9 inline-flex items-center gap-3 border border-white px-9 py-4 font-display text-[15px] font-bold uppercase tracking-[0.14em] text-white transition-colors duration-300 ease-silk hover:bg-white hover:text-black"
+          className="btn-ghost mt-9"
         >
           Shop the range
           <ArrowRight size={16} strokeWidth={2.25} />

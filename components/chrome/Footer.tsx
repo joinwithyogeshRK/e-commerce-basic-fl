@@ -43,7 +43,7 @@ export default function Footer() {
         </div>
 
         <nav aria-label="Shop">
-          <h2 className="font-display text-[17px] font-bold uppercase tracking-[0.04em] text-ink-bright">
+          <h2 className="font-display text-[20px] font-bold text-ink-bright">
             Shop
           </h2>
           <ul className="mt-5 space-y-3">
@@ -61,7 +61,7 @@ export default function Footer() {
         </nav>
 
         <nav aria-label="Your account">
-          <h2 className="font-display text-[17px] font-bold uppercase tracking-[0.04em] text-ink-bright">
+          <h2 className="font-display text-[20px] font-bold text-ink-bright">
             Account
           </h2>
           <ul className="mt-5 space-y-3">

@@ -45,7 +45,7 @@ export default function ProductSection({
         <div className="mt-11 text-center">
           <Link
             href={href}
-            className="group inline-flex items-center gap-2.5 border border-line-bright px-8 py-3.5 font-display text-[14px] font-bold uppercase tracking-[0.1em] text-ink-bright transition-colors duration-300 ease-silk hover:border-white hover:bg-white hover:text-black"
+            className="btn-ghost group"
           >
             {hrefLabel}
             <ArrowRight

@@ -119,12 +119,12 @@ export default function Header() {
             <Wordmark className="h-6 w-auto text-ink-bright lg:h-7" />
           </Link>
 
-          <nav className="hidden flex-1 items-center justify-center gap-7 lg:flex xl:gap-9">
+          <nav className="hidden flex-1 items-center justify-center gap-5 lg:flex">
             {NAV.map((item) => (
               <div key={item.label} className="group relative">
                 <Link
                   href={item.href}
-                  className="flex items-center gap-1 py-6 font-display text-[15px] font-bold uppercase tracking-[0.03em] text-ink-bright transition-colors hover:text-red"
+                  className="flex items-center gap-1 px-1.5 py-6 font-display text-[14px] font-bold uppercase text-ink-bright transition-colors hover:text-red"
                 >
                   {item.label}
                   {item.children && (

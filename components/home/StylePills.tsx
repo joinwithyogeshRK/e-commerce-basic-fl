@@ -26,14 +26,14 @@ export default function StylePills({
             <Link
               key={c.slug}
               href={`/collections/${c.slug}`}
-              className="rounded-full border border-line-bright px-6 py-3 font-display text-[14px] font-bold uppercase tracking-[0.06em] text-ink-bright transition-all duration-300 ease-silk hover:border-white hover:bg-white hover:text-black"
+              className="rounded-[5px] border border-line-bright px-7 py-2.5 font-sans text-[14px] text-ink transition-all duration-300 ease-silk hover:border-white hover:bg-white hover:text-black"
             >
               {c.title}
             </Link>
           ))}
           <Link
             href="/shop"
-            className="rounded-full border border-red bg-red/10 px-6 py-3 font-display text-[14px] font-bold uppercase tracking-[0.06em] text-red transition-colors hover:bg-red hover:text-white"
+            className="rounded-[5px] border border-red bg-red/10 px-7 py-2.5 font-sans text-[14px] text-red transition-colors hover:bg-red hover:text-white"
           >
             Everything
           </Link>

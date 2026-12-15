@@ -43,7 +43,7 @@
   h1,
   h2,
   h3 {
-    @apply font-display font-bold uppercase;
+    @apply font-display font-bold;
     text-wrap: balance;
   }
 
@@ -113,28 +113,43 @@
 
   /* --- Buttons ------------------------------------------------------- */
 
+  /* Buttons are square and widely tracked, set in the body face rather than
+     the condensed display cut — measured off the reference, where the pill
+     shape is reserved for utility controls (filter toggles, the bag bar) and
+     never used for a call to action. */
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-full font-display text-[15px]
-           font-bold uppercase tracking-[0.02em] transition duration-200 ease-silk
+    @apply inline-flex items-center justify-center gap-2.5 rounded-none font-sans
+           uppercase transition duration-200 ease-silk
            disabled:cursor-not-allowed disabled:opacity-40;
   }
 
-  /* The default call to action: white pill on black. */
+  /* Filled: 12px / 800 / 0.16em. */
   .btn-primary {
-    @apply btn bg-white px-7 py-3 text-black hover:bg-ink hover:text-black;
+    @apply btn bg-white px-[26px] py-[14px] text-[12px] font-extrabold tracking-[0.16em]
+           text-black hover:bg-red hover:text-white;
   }
 
-  /* Reserved for commitment — add to cart, place order. */
+  /* Reserved for commitment — add to bag, place order. */
   .btn-red {
-    @apply btn bg-red px-7 py-3 text-white hover:bg-red-glow;
+    @apply btn bg-red px-[26px] py-[14px] text-[12px] font-extrabold tracking-[0.16em]
+           text-white hover:bg-red-glow;
   }
 
+  /* Outlined: lighter and more open than the filled variant — 13px / 400 /
+     0.2em, which is what gives the reference's hero CTA its airy look. */
   .btn-ghost {
-    @apply btn border border-line-bright px-7 py-3 text-ink-bright hover:border-white hover:bg-white hover:text-black;
+    @apply btn border border-white/85 px-[34px] py-[14px] text-[13px] font-normal
+           tracking-[0.2em] text-white hover:bg-white hover:text-black;
   }
 
   .btn-sm {
-    @apply px-5 py-2 text-[13px];
+    @apply px-5 py-2.5 text-[11px];
+  }
+
+  /* Utility control — the one place the pill survives. */
+  .pill {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-white px-6 py-2.5
+           font-sans text-[13px] font-semibold text-black transition hover:bg-ink;
   }
 
   /* Alias kept for the admin screens, which were written against the
@@ -170,6 +185,16 @@
   .field {
     @apply w-full border border-line bg-surface-2 px-4 py-3 font-sans text-[14px] text-ink
            outline-none transition placeholder:text-ink-faint focus:border-line-bright;
+  }
+
+  /* Product card text: both lines 14px in the body face, separated by weight
+     alone — the reference sets title at 400 and price at 700. */
+  .card-title {
+    @apply truncate font-sans text-[14px] font-normal normal-case tracking-normal text-ink;
+  }
+
+  .card-price {
+    @apply font-sans text-[14px] font-bold text-ink;
   }
 
   .label {
