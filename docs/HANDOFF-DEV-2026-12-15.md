@@ -274,9 +274,30 @@ suspended free-tier Neon compute takes longer than that to wake, so the first
 request after a long idle fails with `Connection terminated due to connection
 timeout` out of `listProducts -> loadShopData -> HomePage`. Retries succeed.
 
-Lowest priority of the six, but it is a public 500 on the front door. A bounded
-retry on connection acquisition is the fix; raising the timeout alone just
-moves the cliff.
+**Reproduced 15 Dec during the item 0 review, and it is broader than first
+reported.** It is not the homepage specifically — the failing query was the
+**session resolver** (`sessions` join `users` join `roles`), which every
+request runs. `durationMs=5006` matches `connectionTimeoutMillis` exactly.
+Any route can 500 on a cold compute, not just `/`.
+
+A bounded retry on connection acquisition is the fix; raising the timeout
+alone just moves the cliff.
+
+**It also degrades to a lie, and that half is mine.** When `/api/v1/cart`
+500s, `components/cart/CartProvider.tsx:84-93` swallows the error and sets
+`loading = false` regardless. Its comment says *"an empty bag is a much worse
+lie than a stale one"* — right intent, but it only protects the **stale**
+case. On a **first** load there is no previous cart, so state stays `EMPTY`
+and `app/cart/page.tsx:25` renders **"YOUR BAG IS EMPTY"** to a customer
+whose bag has items in it. Observed exactly that during review.
+
+So item 6 is two fixes, and they belong together:
+
+1. Bounded retry on connection acquisition in `core/db/client.ts`.
+2. `CartProvider` must distinguish *never loaded* from *loaded and empty*.
+   A failed first load is an error state with a retry, not an empty bag.
+   The second one is independently worth doing — any transient 500 produces
+   the same false empty bag, cold compute or not.
 
 ---
 
