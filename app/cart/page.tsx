@@ -7,7 +7,7 @@ import { money } from '@/lib/format';
 import { useCart } from '@/components/cart/CartProvider';
 
 export default function CartPage() {
-  const { cart, loading, busy, setQuantity, remove } = useCart();
+  const { cart, loading, failedToLoad, busy, setQuantity, remove, refresh } = useCart();
 
   if (loading) {
     return (
@@ -18,6 +18,28 @@ export default function CartPage() {
             <div key={i} className="h-32 animate-pulse bg-surface-2" />
           ))}
         </div>
+      </div>
+    );
+  }
+
+  // Checked BEFORE the empty case. A read that never succeeded leaves `cart`
+  // as the EMPTY placeholder, which is indistinguishable from a bag the
+  // customer emptied — and telling someone with items that their bag is empty
+  // is the worst available answer.
+  if (failedToLoad) {
+    return (
+      <div className="shell flex min-h-[60vh] flex-col items-center justify-center gap-6 py-20 text-center">
+        <ShoppingBag size={40} strokeWidth={1.25} className="text-ink-faint" />
+        <h1 className="font-display text-d-sm font-bold uppercase text-ink-bright">
+          We could not load your bag
+        </h1>
+        <p className="max-w-sm font-sans text-[14px] text-ink-dim">
+          Nothing has been lost — we just could not reach it. Try again in a
+          moment.
+        </p>
+        <button type="button" onClick={() => void refresh()} className="btn-primary">
+          Try again
+        </button>
       </div>
     );
   }

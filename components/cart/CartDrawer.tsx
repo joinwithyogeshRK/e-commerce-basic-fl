@@ -8,7 +8,7 @@ import { money } from '@/lib/format';
 import { useCart } from '@/components/cart/CartProvider';
 
 export default function CartDrawer() {
-  const { cart, open, setOpen, setQuantity, remove, busy } = useCart();
+  const { cart, open, setOpen, setQuantity, remove, busy, failedToLoad, refresh } = useCart();
 
   useEffect(() => {
     document.body.style.overflow = open ? 'hidden' : '';
@@ -25,6 +25,8 @@ export default function CartDrawer() {
 
   if (!open) return null;
 
+  // Same distinction as /cart: `cart` is the EMPTY placeholder when no read
+  // has ever succeeded, so "nothing in here yet" would be a guess, not a fact.
   const empty = cart.lines.length === 0;
 
   return (
@@ -56,7 +58,17 @@ export default function CartDrawer() {
           </button>
         </header>
 
-        {empty ? (
+        {failedToLoad ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-5 px-8 text-center">
+            <ShoppingBag size={34} strokeWidth={1.25} className="text-ink-faint" />
+            <p className="font-display text-[20px] font-bold uppercase text-ink-bright">
+              We could not load your bag
+            </p>
+            <button type="button" onClick={() => void refresh()} className="btn-primary btn-sm">
+              Try again
+            </button>
+          </div>
+        ) : empty ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-5 px-8 text-center">
             <ShoppingBag size={34} strokeWidth={1.25} className="text-ink-faint" />
             <p className="font-display text-[20px] font-bold uppercase text-ink-bright">

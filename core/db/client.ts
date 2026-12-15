@@ -6,6 +6,7 @@ import ws from 'ws';
 import * as schema from './schema';
 import { env, requireDatabaseUrl } from '../config/env';
 import { logger } from '../observability/logger';
+import { withConnectRetry } from './connect-retry';
 
 /**
  * Database client.
@@ -42,7 +43,7 @@ function create(): { db: Database; close: () => Promise<void> } {
 
   if (env.DB_DRIVER === 'neon') {
     neonConfig.webSocketConstructor = ws;
-    const pool = new NeonPool({ connectionString, max: env.DB_POOL_MAX });
+    const pool = withConnectRetry(new NeonPool({ connectionString, max: env.DB_POOL_MAX }));
     logger.info('database.connected', { driver: 'neon-serverless', poolMax: env.DB_POOL_MAX });
     return {
       db: drizzleNeon(pool, { schema, casing: 'snake_case' }),
@@ -50,14 +51,21 @@ function create(): { db: Database; close: () => Promise<void> } {
     };
   }
 
-  const pool = new NodePool({
-    connectionString,
-    max: env.DB_POOL_MAX,
-    statement_timeout: env.DB_STATEMENT_TIMEOUT_MS,
-    // Fail fast rather than queueing behind an unreachable database.
-    connectionTimeoutMillis: 5_000,
-    idleTimeoutMillis: 30_000,
-  });
+  const pool = withConnectRetry(
+    new NodePool({
+      connectionString,
+      max: env.DB_POOL_MAX,
+      statement_timeout: env.DB_STATEMENT_TIMEOUT_MS,
+      // Per ATTEMPT, not per request: `withConnectRetry` makes up to three.
+      // Kept at 5s. Lowering it to 3s to fit more attempts into a serverless
+      // budget made each attempt likelier to fail, and measurably so: a
+      // production build that had been passing started failing to prerender
+      // /sitemap.xml, where ~10 pooled connections race a waking compute at
+      // once. A shorter fuse on a slow wake is not a faster wake.
+      connectionTimeoutMillis: 5_000,
+      idleTimeoutMillis: 30_000,
+    })
+  );
 
   pool.on('error', (e) => logger.error('database.pool_error', { error: e }));
   logger.info('database.connected', { driver: 'node-postgres', poolMax: env.DB_POOL_MAX });

@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { ApiError, api, operationKey } from '@/lib/api';
 import { useToast } from '@/lib/toast';
+import { applyCartLoad, type CartLoadState, type CartLoadStatus } from './cart-state';
 
 /**
  * The cart, as the server sees it.
@@ -62,6 +63,13 @@ type CartApi = {
   cart: Cart;
   /** True only until the first fetch resolves, so the badge does not flash. */
   loading: boolean;
+  /**
+   * True when no read has ever succeeded. `cart` is the EMPTY placeholder,
+   * which is NOT the same as a bag the customer emptied — anything rendering
+   * "your bag is empty" must check this first.
+   */
+  failedToLoad: boolean;
+  status: CartLoadStatus;
   busy: boolean;
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -74,8 +82,7 @@ type CartApi = {
 const CartContext = createContext<CartApi | null>(null);
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
-  const [cart, setCart] = useState<Cart>(EMPTY);
-  const [loading, setLoading] = useState(true);
+  const [load, setLoad] = useState<CartLoadState<Cart>>({ status: 'loading', cart: EMPTY });
   const [open, setOpen] = useState(false);
   const [, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
@@ -83,12 +90,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      setCart(await api.get<Cart>('/cart'));
+      const cart = await api.get<Cart>('/cart');
+      setLoad((prev) => applyCartLoad(prev, { ok: true, cart }));
     } catch {
-      // A failed read leaves the last known cart on screen rather than
-      // blanking it — an empty bag is a much worse lie than a stale one.
-    } finally {
-      setLoading(false);
+      // A failed read after a successful one keeps the last known cart — an
+      // empty bag is a much worse lie than a stale one. A failed FIRST read
+      // has no cart to keep, so it becomes an error state rather than
+      // masquerading as an empty bag. See cart-state.ts.
+      setLoad((prev) => applyCartLoad(prev, { ok: false }));
     }
   }, []);
 
@@ -123,7 +132,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         })
       );
       if (!next) return false;
-      setCart(next);
+      setLoad((prev) => applyCartLoad(prev, { ok: true, cart: next }));
       toast(label ? `${label} added to bag` : 'Added to bag');
       startTransition(() => setOpen(true));
       return true;
@@ -135,11 +144,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     async (variantId, quantity) => {
       if (quantity < 1) {
         const next = await run(() => api.del<Cart>('/cart/items', { variantId }));
-        if (next) setCart(next);
+        if (next) setLoad((prev) => applyCartLoad(prev, { ok: true, cart: next }));
         return;
       }
       const next = await run(() => api.patch<Cart>('/cart/items', { variantId, quantity }));
-      if (next) setCart(next);
+      if (next) setLoad((prev) => applyCartLoad(prev, { ok: true, cart: next }));
     },
     [run]
   );
@@ -148,7 +157,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     async (variantId) => {
       const next = await run(() => api.del<Cart>('/cart/items', { variantId }));
       if (next) {
-        setCart(next);
+        setLoad((prev) => applyCartLoad(prev, { ok: true, cart: next }));
         toast('Removed from bag');
       }
     },
@@ -156,8 +165,20 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = useMemo<CartApi>(
-    () => ({ cart, loading, busy, open, setOpen, add, setQuantity, remove, refresh }),
-    [cart, loading, busy, open, add, setQuantity, remove, refresh]
+    () => ({
+      cart: load.cart,
+      loading: load.status === 'loading',
+      failedToLoad: load.status === 'error',
+      status: load.status,
+      busy,
+      open,
+      setOpen,
+      add,
+      setQuantity,
+      remove,
+      refresh,
+    }),
+    [load, busy, open, add, setQuantity, remove, refresh]
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
