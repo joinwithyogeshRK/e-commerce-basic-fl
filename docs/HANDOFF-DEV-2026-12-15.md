@@ -38,7 +38,7 @@ checkout ended on a success screen (it ended on a 404).
 ```
 ~/e-commerce-basic-fl
 branch: feat/atlasco-redesign     ← NOT main. main is the old storefront.
-head:   ae73c49
+head:   f41947e
 ```
 
 Working tree is clean and everything is pushed. Start by reading, in order:
@@ -103,17 +103,75 @@ the findings in the review are cases where an earlier build broke one.
 
 ## Work queue
 
-Five items. All are specified, none need a business decision. Do them in this
+Six items. All are specified, none need a business decision. Do them in this
 order; each is independently shippable.
+
+### 0. The cart adds different currencies together — DO THIS FIRST
+
+**Severity: critical. Money correctness.** Found by the engineering session,
+not by the review — the review recorded the symptom as P1-5 ("empty cart says
+INR, populated says USD") and did not find the cause. This is the cause.
+
+Reproduced on the live site:
+
+```
+add $165.00 Vale Merino Crew (USD)   -> currency USD, subtotal 165.00
+add  ₹220.00 Drift Cashmere Scarf (INR) -> currency INR, subtotal 385.00
+```
+
+`165 + 220 = 385`, labelled INR. That figure flows into `computeTotals`, the
+checkout quote, and the `orders` row — it is a payable amount.
+
+The catalogue is **not** uniformly USD as three documents claim: 86 USD
+variants and 1 INR (`DRIFT-CASHMERE-SCARF`). Worse, that product's own row
+says `currency = 'USD'` while its variant says `'INR'`, so the data is
+internally inconsistent too.
+
+**The seed data exposes it; the hole is in the server.** Do not fix this by
+correcting the seed — that hides it. There is no currency comparison anywhere
+in `modules/cart` or `modules/orders`:
+
+- `modules/cart/repository.ts:204` — `lines[0]?.currency ?? cart?.currency ?? 'INR'`
+  labels the whole cart from whichever line happens to sort first. The label
+  is therefore non-deterministic.
+- `modules/orders/checkout-service.ts:350` — same pattern.
+- Both subtotals `reduce` over `Number(l.lineTotal)` regardless of currency.
+
+What to build:
+
+1. **Refuse the add.** `addToCart` rejects a variant whose currency differs
+   from the cart's established currency. Use the existing error taxonomy —
+   this is a `VALIDATION_FAILED`/`CONFLICT`, with a message a customer can
+   act on.
+2. **Refuse to price.** `getCartView` and the checkout quote must not quote a
+   mixed cart. If one exists, that is a data fault: surface it as an issue on
+   the cart, do not silently pick `lines[0]`. A number nobody can honour is
+   worse than an error.
+3. **Stop it at the source.** A variant's currency must equal its product's
+   currency on write. Service-level validation is enough for now; a CHECK
+   constraint is better but needs a migration — your call, say which you did.
+4. **Then** fix the seed so the dev catalogue is single-currency.
+
+Tests must cover: mixed add rejected, a mixed cart refuses to quote, and
+variant/product currency agreement on write. Each must fail without the fix.
+
+Worth raising, not required: `Minor` is a branded integer with no currency in
+the type. A `Money = { amount: Minor; currency: Currency }` would make this a
+compile error instead of a runtime one. That is a real refactor — flag it,
+do not start it.
 
 ### 1. Idempotent checkout replay returns HTTP 500
 
 **Severity: high.** A customer who double-taps "Place order" is told the
 purchase failed when it succeeded, and will try again.
 
-- `core/http/idempotency.ts:95` and `:126` return `existing.responseBody as T`.
-  That is a JSONB round-trip, so `Date` fields come back as **strings**. The
-  `as T` cast hides it from `tsc`.
+- There are **three** `responseBody as T` sites. `:95` and `:126` are inside
+  `withIdempotency` — the lease-based path, which **checkout does not use**.
+  Checkout goes through `withTransactionalIdempotency` (from line 215), and
+  its replay return is **`:258`**. Fixing 95/126 alone leaves this bug intact.
+  All three are the same JSONB round-trip, so `Date` comes back a **string**;
+  the `as T` cast hides it from `tsc`. Fix all three, but :258 is the one that
+  reproduces the reported failure.
 - `app/api/v1/checkout/place/route.ts:60` then calls `.toISOString()` on a
   string and throws.
 
@@ -143,10 +201,14 @@ index instead — `oak` should probably still rank above `oakley`.
 ### 3. `APP_ENV` defaults to `local`
 
 `core/config/env.ts:17`. Every production guard keys off this value, and
-nothing cross-checks `NODE_ENV` or `VERCEL_ENV`. A deploy that forgets it
-returns `devCode` — the OTP itself — in the HTTP response
-(`modules/identity/otp-service.ts:189`). That is a complete authentication
-bypass, and it fails **open**.
+nothing cross-checks `NODE_ENV` or `VERCEL_ENV`.
+
+The leak is wider than "a deploy that forgets it".
+`modules/identity/otp-service.ts:189` reads
+`env.APP_ENV === 'production' ? undefined : code` — so **`staging` leaks the
+OTP too**, deliberately set, not just omitted. Any value other than exactly
+`production` returns the code in the HTTP response. That is a complete
+authentication bypass, and it fails **open**.
 
 It is set correctly on Vercel now, so this is latent rather than live. Fix the
 default: make it required, or derive it and fail startup on mismatch. Add an
@@ -174,6 +236,20 @@ it today.
 (already set on Vercel). Either a Vercel Cron hitting that route, or a Neon
 Function on a schedule — the latter is the one genuine use for Functions in
 this project. Read the `neon-functions` skill before choosing.
+
+### 6. Cold Neon compute can 500 the homepage
+
+**Observed twice, mechanism clear, repro unconfirmed** — reported honestly by
+the engineering session, which could not reproduce it after a 90s idle.
+
+`core/db/client.ts:58` sets `connectionTimeoutMillis: 5_000` with no retry. A
+suspended free-tier Neon compute takes longer than that to wake, so the first
+request after a long idle fails with `Connection terminated due to connection
+timeout` out of `listProducts -> loadShopData -> HomePage`. Retries succeed.
+
+Lowest priority of the six, but it is a public 500 on the front door. A bounded
+retry on connection acquisition is the fix; raising the timeout alone just
+moves the cliff.
 
 ---
 
