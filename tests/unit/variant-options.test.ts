@@ -8,6 +8,7 @@ import {
   reachableValues,
   resolveVariant,
   selectableOptions,
+  toSelectableVariants,
   type SelectableVariant,
 } from '@/modules/catalog/variant-options';
 
@@ -224,5 +225,59 @@ describe('selection description', () => {
     const variants = [variant({ size: 'XL', color: 'Sand', colorHex: '#e4d3b8' })];
     const dimensions = buildOptionDimensions(variants);
     expect(describeSelection(variants[0], dimensions)).toBe('XL · Sand');
+  });
+});
+
+describe('variant imagery follows the colour, not the size', () => {
+  /**
+   * A garment in five sizes is five variant rows per colour, and the
+   * catalogue hangs the photograph off exactly one of them. Resolving by
+   * variant id alone therefore found the shot for Sand/XL and nothing for
+   * Sand/M — so choosing a size blanked the gallery and choosing a colour
+   * only moved it if you landed on the right size.
+   */
+  const detail = {
+    variants: [
+      { id: 'sand-s', sku: 'H-SAND-S', price: 12800, compareAtPrice: null, currency: 'USD', options: { color: 'Sand', size: 'S' }, isActive: true },
+      { id: 'sand-m', sku: 'H-SAND-M', price: 12800, compareAtPrice: null, currency: 'USD', options: { color: 'Sand', size: 'M' }, isActive: true },
+      { id: 'ink-s', sku: 'H-INK-S', price: 12800, compareAtPrice: null, currency: 'USD', options: { color: 'Ink', size: 'S' }, isActive: true },
+      { id: 'ink-m', sku: 'H-INK-M', price: 12800, compareAtPrice: null, currency: 'USD', options: { color: 'Ink', size: 'M' }, isActive: true },
+    ],
+    // One photograph per colour, each attached to a single size.
+    images: [
+      { url: '/sand.jpg', variantId: 'sand-s' },
+      { url: '/ink.jpg', variantId: 'ink-m' },
+    ],
+  };
+
+  it('gives every size of a colour that colour’s photograph', () => {
+    const variants = toSelectableVariants(detail);
+    const urlOf = (id: string) => variants.find((v) => v.id === id)?.imageUrl;
+
+    expect(urlOf('sand-s')).toBe('/sand.jpg');
+    expect(urlOf('sand-m')).toBe('/sand.jpg'); // the one that used to be null
+    expect(urlOf('ink-s')).toBe('/ink.jpg'); // and this one
+    expect(urlOf('ink-m')).toBe('/ink.jpg');
+  });
+
+  it('prefers a photograph attached to the exact variant', () => {
+    const withOwnShot = {
+      ...detail,
+      images: [...detail.images, { url: '/sand-m-special.jpg', variantId: 'sand-m' }],
+    };
+    const variants = toSelectableVariants(withOwnShot);
+
+    expect(variants.find((v) => v.id === 'sand-m')?.imageUrl).toBe('/sand-m-special.jpg');
+    expect(variants.find((v) => v.id === 'sand-s')?.imageUrl).toBe('/sand.jpg');
+  });
+
+  it('leaves imagery null when a product has no colour at all', () => {
+    const noColour = {
+      variants: [
+        { id: 'one', sku: 'S-1', price: 9900, compareAtPrice: null, currency: 'USD', options: { strap: 'Leather' }, isActive: true },
+      ],
+      images: [{ url: '/unrelated.jpg', variantId: 'someone-else' }],
+    };
+    expect(toSelectableVariants(noColour)[0].imageUrl).toBeNull();
   });
 });

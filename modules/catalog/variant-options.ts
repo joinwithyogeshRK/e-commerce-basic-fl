@@ -256,14 +256,68 @@ export function toSelectableVariants(detail: {
   variants: VariantRow[];
   images: ImageRow[];
 }): SelectableVariant[] {
-  return detail.variants.map((v) => ({
-    id: v.id,
-    sku: v.sku,
-    price: v.price,
-    compareAtPrice: v.compareAtPrice,
-    currency: v.currency,
-    options: (v.options ?? {}) as Record<string, string>,
-    isActive: v.isActive,
-    imageUrl: detail.images.find((img) => img.variantId === v.id)?.url ?? null,
-  }));
+  const imageForSwatch = swatchImageIndex(detail);
+
+  return detail.variants.map((v) => {
+    const options = (v.options ?? {}) as Record<string, string>;
+    const swatch = swatchValueOf(options);
+
+    return {
+      id: v.id,
+      sku: v.sku,
+      price: v.price,
+      compareAtPrice: v.compareAtPrice,
+      currency: v.currency,
+      options,
+      isActive: v.isActive,
+      /*
+       * A photograph shows a COLOUR, not a size.
+       *
+       * The catalogue hangs an image off one variant row, and a garment in
+       * five sizes has five rows per colour — so matching on `variantId`
+       * alone found the picture for Sand/XL and nothing at all for Sand/M.
+       * Choosing a size would then blank the gallery, and choosing a colour
+       * would only move it if you happened to land on the one size that
+       * carried the shot.
+       *
+       * So the swatch value is what an image belongs to. The exact-variant
+       * match is kept as the stronger signal, for the case where a specific
+       * variant genuinely has its own photograph.
+       */
+      imageUrl:
+        detail.images.find((img) => img.variantId === v.id)?.url ??
+        (swatch ? (imageForSwatch.get(swatch) ?? null) : null),
+    };
+  });
+}
+
+/** The colour of a variant, if it has one. */
+function swatchValueOf(options: Record<string, string>): string | null {
+  for (const [key, value] of Object.entries(options)) {
+    if (SWATCH_KEY.test(key) && value) return value;
+  }
+  return null;
+}
+
+/**
+ * colour -> first image attached to any variant of that colour.
+ *
+ * Built once per product rather than scanned per variant, and first-wins so
+ * the result does not depend on which size the catalogue happened to hang
+ * the photograph off.
+ */
+function swatchImageIndex(detail: { variants: VariantRow[]; images: ImageRow[] }): Map<string, string> {
+  const swatchByVariantId = new Map<string, string>();
+  for (const v of detail.variants) {
+    const swatch = swatchValueOf((v.options ?? {}) as Record<string, string>);
+    if (swatch) swatchByVariantId.set(v.id, swatch);
+  }
+
+  const index = new Map<string, string>();
+  for (const img of detail.images) {
+    if (!img.variantId) continue;
+    const swatch = swatchByVariantId.get(img.variantId);
+    if (swatch && !index.has(swatch)) index.set(swatch, img.url);
+  }
+  return index;
 }
