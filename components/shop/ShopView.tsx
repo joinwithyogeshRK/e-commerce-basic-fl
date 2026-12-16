@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { SlidersHorizontal, X } from 'lucide-react';
 import ProductCard, { type ProductCardData } from '@/components/shop/ProductCard';
@@ -44,6 +44,19 @@ export default function ShopView({
   const params = useSearchParams();
   const [panel, setPanel] = useState(false);
 
+  /**
+   * Whether a filter change is still in flight.
+   *
+   * The rail reads its selected state from the URL, which `router.push`
+   * updates immediately, while the grid is server-rendered and arrives later.
+   * Without this the two disagree for the whole round trip: the rail shows
+   * Women selected above a grid of men's products, and switching quickly
+   * makes it look like the wrong category loaded. The results are correct —
+   * they are just the previous ones — so this marks them as stale rather
+   * than letting them read as the answer.
+   */
+  const [pending, startTransition] = useTransition();
+
   const current = useMemo(
     () => ({
       category: params.get('category') ?? '',
@@ -62,7 +75,7 @@ export default function ShopView({
       if (value === null || value === '') next.delete(key);
       else next.set(key, value);
       next.delete('cursor');
-      router.push(`?${next.toString()}`, { scroll: false });
+      startTransition(() => router.push(`?${next.toString()}`, { scroll: false }));
     },
     [params, router]
   );
@@ -76,7 +89,9 @@ export default function ShopView({
     const next = new URLSearchParams();
     const sort = params.get('sort');
     if (sort) next.set('sort', sort);
-    router.push(next.toString() ? `?${next.toString()}` : '?', { scroll: false });
+    startTransition(() =>
+      router.push(next.toString() ? `?${next.toString()}` : '?', { scroll: false })
+    );
   };
 
   const filters = (
@@ -174,7 +189,14 @@ export default function ShopView({
             )}
           </button>
 
-          <p className="font-display text-[15px] font-bold uppercase tracking-[0.04em] text-ink-dim">
+          {/* Dimmed with the grid: this counts the results on screen, and
+              during a filter change those are still the previous ones. */}
+          <p
+            aria-busy={pending}
+            className={`font-display text-[15px] font-bold uppercase tracking-[0.04em] text-ink-dim transition-opacity ${
+              pending ? 'opacity-40' : ''
+            }`}
+          >
             <span className="text-ink-bright">{products.length}</span>{' '}
             {products.length === 1 ? 'piece' : 'pieces'}
           </p>
@@ -202,8 +224,14 @@ export default function ShopView({
             <div className="sticky top-28">{filters}</div>
           </aside>
 
-          <div>
-            {products.length === 0 ? (
+          <div
+            aria-busy={pending}
+            className={pending ? 'pointer-events-none opacity-40 transition-opacity' : 'transition-opacity'}
+          >
+            {/* While a filter is in flight these are the PREVIOUS results.
+                Dimmed and inert so they cannot be read as the answer to the
+                filter the rail is already showing as selected. */}
+            {products.length === 0 && !pending ? (
               <div className="border border-line bg-surface px-6 py-20 text-center">
                 <p className="font-display text-[22px] font-bold uppercase text-ink-bright">
                   Nothing matches

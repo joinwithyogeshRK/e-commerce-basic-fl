@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { cache } from 'react';
+import { aliasedTable, and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { getDb, type Executor } from '@/core/db/client';
 import { toNumericString, type Minor } from '@/core/money';
 import {
@@ -208,47 +209,78 @@ function cursorKeyFor(sort: ProductListQuery['sort'], card: ProductCard): string
  * category and every descendant via a prefix scan on the materialised `path`
  * — one indexed range read instead of a recursive CTE per request.
  */
-async function categorySubtreeIds(slug: string, exec: Executor): Promise<string[]> {
-  const d = exec as ReturnType<typeof getDb>;
-  const [root] = await d
-    .select({ id: categories.id, path: categories.path })
-    .from(categories)
-    .where(and(eq(categories.slug, slug), eq(categories.isActive, true), isNull(categories.deletedAt)))
-    .limit(1);
+/**
+ * Every live category id at or beneath `slug`.
+ *
+ * One round trip, and memoised for the length of a render.
+ *
+ * It used to be two queries — find the root, then scan by its path prefix —
+ * and a filtered shop page calls it three times: once to list, and once more
+ * for each facet pass that keeps the category filter. Six round trips to an
+ * out-of-region database for an answer that cannot change between them. A
+ * self-join gets it in one, and `cache()` means the second and third callers
+ * in the same render get the first one's promise.
+ */
+const categorySubtreeIds = cache(
+  async (slug: string, exec: Executor): Promise<string[]> => {
+    const d = exec as ReturnType<typeof getDb>;
+    const root = aliasedTable(categories, 'root');
 
-  if (!root) return [];
-
-  const rows = await d
-    .select({ id: categories.id })
-    .from(categories)
-    .where(
-      and(
-        or(eq(categories.id, root.id), sql`${categories.path} like ${root.path + '/%'}`),
-        eq(categories.isActive, true),
-        isNull(categories.deletedAt)
+    const rows = await d
+      .select({ id: categories.id })
+      .from(categories)
+      .innerJoin(
+        root,
+        and(
+          eq(root.slug, slug),
+          eq(root.isActive, true),
+          isNull(root.deletedAt),
+          or(eq(categories.id, root.id), sql`${categories.path} like ${root.path} || '/%'`)
+        )!
       )
-    );
+      .where(and(eq(categories.isActive, true), isNull(categories.deletedAt)));
 
-  return rows.map((r) => r.id);
-}
+    return rows.map((r) => r.id);
+  }
+);
 
-export async function listProducts(
+/** A filter that can be left out when counting what choosing it would give. */
+type OmittedFilter = 'category' | 'collection' | 'onSale';
+
+/**
+ * The WHERE clauses for a storefront product query.
+ *
+ * Extracted so the listing and the facet counts beside it are built from the
+ * same predicates. They used to be built separately — the listing filtered
+ * and the counts did not — and the sidebar advertised "Women 10" next to a
+ * grid showing one men's overshirt. A count that disagrees with the result of
+ * clicking it is worse than no count at all.
+ *
+ * `omit` leaves one filter out, which is what facet counts need: the number
+ * beside "Women" should answer "how many would I get if I switched to
+ * Women", so it must ignore the category currently selected while still
+ * honouring every other active filter.
+ *
+ * Returns `null` when the query cannot match anything — an unknown category
+ * slug — so callers can skip the round trip entirely.
+ */
+async function productFilters(
   query: ProductListQuery,
-  exec: Executor = db()
-): Promise<ProductListResult> {
+  exec: Executor,
+  omit?: OmittedFilter
+): Promise<SQL[] | null> {
   const d = exec as ReturnType<typeof getDb>;
-  const cursor = decodeCursor(query.cursor);
-  const where: (SQL | undefined)[] = [liveProduct()];
+  const where: SQL[] = [liveProduct()!];
 
-  if (query.type) where.push(eq(products.productType, query.type));
-  if (query.onSale) where.push(eq(products.onSale, true));
+  if (query.type) where.push(eq(products.productType, query.type)!);
+  if (query.onSale && omit !== 'onSale') where.push(eq(products.onSale, true)!);
 
-  if (query.minPrice) where.push(gte(products.minPrice, sql`${query.minPrice}::numeric`));
-  if (query.maxPrice) where.push(lte(products.minPrice, sql`${query.maxPrice}::numeric`));
+  if (query.minPrice) where.push(gte(products.minPrice, sql`${query.minPrice}::numeric`)!);
+  if (query.maxPrice) where.push(lte(products.minPrice, sql`${query.maxPrice}::numeric`)!);
 
-  if (query.category) {
+  if (query.category && omit !== 'category') {
     const ids = await categorySubtreeIds(query.category, d);
-    if (ids.length === 0) return { items: [], nextCursor: null };
+    if (ids.length === 0) return null;
     where.push(
       sql`exists (select 1 from ${productCategories} pc
                   where pc.product_id = ${products}.id
@@ -256,7 +288,7 @@ export async function listProducts(
     );
   }
 
-  if (query.collection) {
+  if (query.collection && omit !== 'collection') {
     where.push(
       sql`exists (select 1 from ${collectionProducts} cp
                   join ${collections} c on c.id = cp.collection_id
@@ -277,10 +309,104 @@ export async function listProducts(
   }
 
   if (query.q) {
-    where.push(
-      sql`${products.searchVector} @@ websearch_to_tsquery('english', ${query.q})`
-    );
+    where.push(sql`${products.searchVector} @@ websearch_to_tsquery('english', ${query.q})`);
   }
+
+  return where;
+}
+
+export type FacetCounts = {
+  /** Keyed by top-level category slug. */
+  categories: Record<string, number>;
+  /** Keyed by collection slug. */
+  collections: Record<string, number>;
+  /** How many of the current results are on sale. */
+  onSale: number;
+};
+
+/**
+ * How many products each filter choice would return, given the others.
+ *
+ * Drill-down faceting: every count is computed with all the *other* active
+ * filters applied, so the number beside a choice is exactly what clicking it
+ * yields. Three small grouped queries rather than one per choice.
+ */
+export async function facetCounts(
+  query: ProductListQuery,
+  exec: Executor = db()
+): Promise<FacetCounts> {
+  const d = exec as ReturnType<typeof getDb>;
+
+  const [categoryWhere, collectionWhere, onSaleWhere] = await Promise.all([
+    productFilters(query, d, 'category'),
+    productFilters(query, d, 'collection'),
+    productFilters(query, d, 'onSale'),
+  ]);
+
+  const [categoryRows, collectionRows, onSaleRows] = await Promise.all([
+    categoryWhere === null
+      ? Promise.resolve([])
+      : d.execute<{ slug: string; n: number }>(sql`
+          select root.slug as slug, count(distinct ${products}.id)::int as n
+          from ${categories} root
+          join ${categories} c
+            -- Parenthesised deliberately: an unbracketed OR in a join
+            -- condition silently changes meaning the moment anyone adds an
+            -- AND beside it.
+            on (c.path = root.path or c.path like root.path || '/%')
+          join ${productCategories} pc on pc.category_id = c.id
+          join ${products} on ${products}.id = pc.product_id
+          where root.depth = 0
+            and root.is_active = true and root.deleted_at is null
+            and c.is_active = true and c.deleted_at is null
+            and ${and(...categoryWhere)}
+          group by root.slug
+        `),
+
+    collectionWhere === null
+      ? Promise.resolve([])
+      : d.execute<{ slug: string; n: number }>(sql`
+          select col.slug as slug, count(distinct ${products}.id)::int as n
+          from ${collections} col
+          join ${collectionProducts} cp on cp.collection_id = col.id
+          join ${products} on ${products}.id = cp.product_id
+          where col.is_active = true and col.deleted_at is null
+            and ${and(...collectionWhere)}
+          group by col.slug
+        `),
+
+    onSaleWhere === null
+      ? Promise.resolve([])
+      : d.execute<{ n: number }>(sql`
+          select count(*)::int as n from ${products}
+          where ${and(...onSaleWhere)} and ${products}.on_sale = true
+        `),
+  ]);
+
+  const rows = <T,>(result: unknown): T[] =>
+    Array.isArray(result) ? (result as T[]) : ((result as { rows: T[] }).rows ?? []);
+
+  return {
+    categories: Object.fromEntries(
+      rows<{ slug: string; n: number }>(categoryRows).map((r) => [r.slug, Number(r.n)])
+    ),
+    collections: Object.fromEntries(
+      rows<{ slug: string; n: number }>(collectionRows).map((r) => [r.slug, Number(r.n)])
+    ),
+    onSale: Number(rows<{ n: number }>(onSaleRows)[0]?.n ?? 0),
+  };
+}
+
+export async function listProducts(
+  query: ProductListQuery,
+  exec: Executor = db()
+): Promise<ProductListResult> {
+  const d = exec as ReturnType<typeof getDb>;
+  const cursor = decodeCursor(query.cursor);
+
+  const filters = await productFilters(query, d);
+  if (filters === null) return { items: [], nextCursor: null };
+  const where: (SQL | undefined)[] = [...filters];
 
   const keyset = keysetPredicate(query.sort, cursor);
   if (keyset) where.push(keyset);

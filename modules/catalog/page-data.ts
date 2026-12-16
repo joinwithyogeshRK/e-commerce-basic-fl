@@ -1,9 +1,12 @@
 import {
+  facetCounts,
   listActiveCollections,
   getCategoryTree,
   listProducts,
   type ProductCard,
 } from './repository';
+import { unstable_cache } from 'next/cache';
+import { CACHE_TAGS } from './cache';
 import { searchProducts } from './search-service';
 import { productListQuerySchema, type ProductListQuery } from './validation';
 
@@ -60,20 +63,50 @@ export type ShopData = {
  * rows could in principle differ.
  */
 
+/**
+ * The category tree and the collection list, cached.
+ *
+ * Both are read on every storefront page and change only when somebody edits
+ * the catalogue, which is rare and already calls `invalidateCategories` /
+ * `invalidateCollections`. Uncached they were two round trips to an
+ * out-of-region database on every filter click, which is most of why the shop
+ * page took seconds to respond.
+ *
+ * `cache.ts` asked for exactly this: cache a read when a measurement says it
+ * needs it, and tag it so the existing invalidators start having an effect.
+ */
+const cachedCategoryTree = unstable_cache(getCategoryTree, ['catalog:category-tree'], {
+  tags: [CACHE_TAGS.categories],
+  revalidate: 300,
+});
+
+const cachedCollections = unstable_cache(listActiveCollections, ['catalog:collections'], {
+  tags: [CACHE_TAGS.collections],
+  revalidate: 300,
+});
+
 export async function loadShopData(query: ProductListQuery): Promise<ShopData> {
-  const [listing, tree, cols] = await Promise.all([
+  const [listing, tree, cols, facets] = await Promise.all([
     listProducts(query),
-    getCategoryTree(),
-    listActiveCollections(),
+    cachedCategoryTree(),
+    cachedCollections(),
+    // Counts for the filter rail, narrowed by whatever else is selected.
+    // Without this the rail showed whole-catalogue totals next to a filtered
+    // grid — "Women 10" beside a single men's overshirt — and clicking the
+    // 10 returned nothing.
+    facetCounts(query),
   ]);
 
   return {
     products: listing.items,
-    categories: toFilterNodes(tree),
+    categories: toFilterNodes(tree).map((c: FilterNode) => ({
+      ...c,
+      productCount: facets.categories[c.slug] ?? 0,
+    })),
     collections: cols.map((c) => ({
       slug: c.slug,
       title: c.title,
-      productCount: Number(c.productCount),
+      productCount: facets.collections[c.slug] ?? 0,
     })),
     shown: listing.items.length,
     nextCursor: listing.nextCursor,
@@ -84,19 +117,23 @@ export async function loadShopData(query: ProductListQuery): Promise<ShopData> {
 export async function loadSearchData(
   query: ProductListQuery
 ): Promise<ShopData & { strategy: string }> {
-  const [result, tree, cols] = await Promise.all([
+  const [result, tree, cols, facets] = await Promise.all([
     searchProducts(query),
-    getCategoryTree(),
-    listActiveCollections(),
+    cachedCategoryTree(),
+    cachedCollections(),
+    facetCounts(query),
   ]);
 
   return {
     products: result.items,
-    categories: toFilterNodes(tree),
+    categories: toFilterNodes(tree).map((c: FilterNode) => ({
+      ...c,
+      productCount: facets.categories[c.slug] ?? 0,
+    })),
     collections: cols.map((c) => ({
       slug: c.slug,
       title: c.title,
-      productCount: Number(c.productCount),
+      productCount: facets.collections[c.slug] ?? 0,
     })),
     shown: result.items.length,
     nextCursor: result.nextCursor,
