@@ -477,7 +477,11 @@ export function serializeQuote(quote: CheckoutQuote) {
     })),
     issues: quote.issues,
     currency: quote.currency,
-    totals: quote.policy.configured
+    // Withheld when the policy is unconfigured OR when delivery could not be
+    // priced. Both leave `grandTotal` at zero internally, and a UI that
+    // renders that renders "Total: 0.00" on a bag with goods in it.
+    totals:
+      quote.policy.configured && quote.delivery.priced
       ? {
           subtotal: toNumericString(quote.subtotal),
           discount: toNumericString(quote.discountTotal),
@@ -489,6 +493,10 @@ export function serializeQuote(quote: CheckoutQuote) {
         // unconfigured total as zero if there is no number to render.
         null,
     checkoutConfigured: quote.policy.configured,
+    /** Null when delivery priced fine; a reason when it did not. */
+    deliveryUnavailable: quote.delivery.priced ? null : quote.delivery.message,
+    courierName: quote.delivery.priced ? quote.delivery.courierName : null,
+    estimatedDelivery: quote.delivery.priced ? quote.delivery.estimatedDays : null,
     // Whether a card can actually be charged, which is a separate question
     // from whether shipping and tax policy exist. Neither implies the other.
     paymentsConfigured: isRazorpayConfigured(),

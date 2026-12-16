@@ -50,6 +50,10 @@ type Quote = {
   } | null;
   checkoutConfigured: boolean;
   paymentsConfigured: boolean;
+  /** Set when the courier could not price this delivery. */
+  deliveryUnavailable?: string | null;
+  courierName?: string | null;
+  estimatedDelivery?: string | null;
   configurationMissing: string[];
   placeable?: boolean;
 };
@@ -407,7 +411,10 @@ export default function CheckoutPage() {
                     value={`−${money(Number(quote.totals.discount), quote.currency)}`}
                   />
                 )}
-                <Row label="Shipping" value={money(Number(quote.totals.shipping), quote.currency)} />
+                <Row
+                  label={quote.courierName ? `Delivery · ${quote.courierName}` : 'Shipping'}
+                  value={money(Number(quote.totals.shipping), quote.currency)}
+                />
                 <Row label="Tax" value={money(Number(quote.totals.tax), quote.currency)} />
                 <div className="flex items-baseline justify-between border-t border-line pt-3.5">
                   <span className="font-display text-[15px] font-bold uppercase tracking-[0.04em] text-ink-bright">
@@ -417,6 +424,15 @@ export default function CheckoutPage() {
                     {money(Number(quote.totals.grandTotal), quote.currency)}
                   </span>
                 </div>
+              </div>
+            )}
+
+            {quote.deliveryUnavailable && (
+              <div className="border-t border-line bg-surface-2 p-5">
+                <p className="flex items-start gap-2.5 font-sans text-[13px] leading-relaxed text-ink">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0 text-red" />
+                  {quote.deliveryUnavailable}
+                </p>
               </div>
             )}
 

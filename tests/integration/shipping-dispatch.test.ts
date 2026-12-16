@@ -5,11 +5,12 @@ import { getDb } from '@/core/db/client';
 import { orders, shipments } from '@/modules/orders/schema';
 import { shipmentDispatches, shipmentEvents } from '@/modules/shipping/schema';
 import {
+  bookShipment,
   getTracking,
   handleShiprocketWebhook,
   recordScans,
 } from '@/modules/shipping/shipping-service';
-import { computeTotals } from '@/modules/orders/checkout-service';
+import { computeTotals, quoteCheckout, serializeQuote } from '@/modules/orders/checkout-service';
 import { resolveShipping } from '@/modules/orders/checkout-config';
 import { minor } from '@/core/money';
 import { checkout } from '@/modules/orders/checkout-service';
@@ -180,6 +181,40 @@ describe('the courier webhook', () => {
   });
 });
 
+describe('booking refuses before it reaches the courier', () => {
+  it('refuses an unpaid order', async () => {
+    await configuredCheckout(async () => {
+      const f = await createCheckoutFixture();
+      const placed = await checkout(f.userId, { addressId: f.addressId }, `op-${randomUUID()}`);
+
+      // Reached with a full config, so this is the unpaid check refusing —
+      // not the provider being absent. Shipping goods nobody has paid for is
+      // a decision for a human with a reason, not a side effect of a button.
+      await expect(
+        bookShipment({ orderNumber: placed.order.orderNumber }, ENV)
+      ).rejects.toMatchObject({ code: 'CONFLICT' });
+    });
+  });
+
+  it('refuses an order that does not exist', async () => {
+    await configuredCheckout(async () => {
+      await expect(
+        bookShipment({ orderNumber: 'AO-NOPE-000000' }, ENV)
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    });
+  });
+
+  it('refuses when the courier account is not configured', async () => {
+    await configuredCheckout(async () => {
+      const f = await createCheckoutFixture();
+      const placed = await checkout(f.userId, { addressId: f.addressId }, `op-${randomUUID()}`);
+      await expect(
+        bookShipment({ orderNumber: placed.order.orderNumber }, {} as unknown as NodeJS.ProcessEnv)
+      ).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    });
+  });
+});
+
 describe('scan ordering and ownership', () => {
   it('returns the journey oldest first', async () => {
     await configuredCheckout(async () => {
@@ -215,6 +250,38 @@ describe('scan ordering and ownership', () => {
       ]);
       expect(result.inserted).toBe(1);
     });
+  });
+});
+
+describe('a quote never renders an unpriced total as zero', () => {
+  it('withholds totals entirely when the courier could not price delivery', async () => {
+    await configuredCheckout(
+      async () => {
+        const f = await createCheckoutFixture();
+        const quote = await quoteCheckout(f.userId, { addressId: f.addressId });
+        const serialised = serializeQuote(quote);
+
+        // The failure this pins: `policy.configured` is true under `courier`
+        // mode, so the serialiser used to emit the fallback zeros — a bag
+        // with goods in it showing "Total 0.00".
+        expect(serialised.totals).toBeNull();
+        expect(serialised.deliveryUnavailable).toMatch(/courier account is not connected/i);
+        expect(serialised.placeable).toBe(false);
+      },
+      { shipping: 'courier', tax: 'none' }
+    );
+  });
+
+  it('refuses to place rather than shipping it for nothing', async () => {
+    await configuredCheckout(
+      async () => {
+        const f = await createCheckoutFixture();
+        await expect(
+          checkout(f.userId, { addressId: f.addressId }, `op-${randomUUID()}`)
+        ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+      },
+      { shipping: 'courier', tax: 'none' }
+    );
   });
 });
 
