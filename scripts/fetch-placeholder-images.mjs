@@ -63,7 +63,7 @@ const WANTED = [
   { file: 'm-jacket-puffer', query: 'puffer jacket man', pick: 1 },
   { file: 'm-vest-training', query: 'tank top gym man', pick: 0 },
   { file: 'm-compression-top', query: 'plain long sleeve shirt mockup', pick: 0 },
-  { file: 'm-pant-track', query: 'black sweatpants product plain', pick: 0 },
+  { file: 'm-pant-track', query: 'black trousers streetwear outfit', pick: 2 },
 
   // ── Women's ─────────────────────────────────────────────────────────────
   { file: 'w-hoodie-oat', query: 'woman hoodie neutral', pick: 0 },
@@ -89,7 +89,7 @@ const WANTED = [
   { file: 'a-bottle-steel', query: 'steel water bottle', pick: 0 },
   { file: 'a-towel-gym', query: 'folded towel textile', pick: 0 },
   { file: 'a-tote-canvas', query: 'plain canvas tote bag', pick: 0 },
-  { file: 'a-scarf-wool', query: 'folded wool scarf', pick: 0 },
+  { file: 'a-scarf-wool', query: 'black wool scarf dark', pick: 0 },
 
   // ── Lifestyle / editorial ───────────────────────────────────────────────
   { file: 'lifestyle-gym-1', query: 'dark gym interior', pick: 0 },

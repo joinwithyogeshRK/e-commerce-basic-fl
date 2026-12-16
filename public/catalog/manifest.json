@@ -111,13 +111,13 @@
   },
   {
     "file": "catalog/m-pant-track.jpg",
-    "query": "black sweatpants product plain",
-    "unsplashId": "ZpKpUPIHZA0",
-    "photoSlug": "photo-1789110519894-e56e4db1f0c1",
-    "alt": "A woman with long curly hair in a white crop top and black sweatpants",
-    "photographer": "engin akyurt",
-    "photographerUrl": "https://unsplash.com/@enginakyurt",
-    "downloadBase": "https://images.unsplash.com/photo-1789110519894-e56e4db1f0c1"
+    "query": "black trousers streetwear outfit",
+    "unsplashId": "qU1T0f90Uxg",
+    "photoSlug": "photo-1647218947427-d783309440d2",
+    "alt": "a woman walking a dog on a leash",
+    "photographer": "Navid Sohrabi",
+    "photographerUrl": "https://unsplash.com/@navidsohrabi",
+    "downloadBase": "https://images.unsplash.com/photo-1647218947427-d783309440d2"
   },
   {
     "file": "catalog/w-hoodie-oat.jpg",
@@ -188,16 +188,6 @@
     "photographer": "Alonso Reyes",
     "photographerUrl": "https://unsplash.com/@alonsoreyes",
     "downloadBase": "https://images.unsplash.com/photo-1644769752255-e80980882aeb"
-  },
-  {
-    "file": "catalog/w-short-run.jpg",
-    "query": "black sports shorts woman",
-    "unsplashId": "IE2IXCQ57HE",
-    "photoSlug": "photo-1776152615239-1d38e1917a4f",
-    "alt": "A woman in athletic wear doing a high-knee exercise",
-    "photographer": "Margo Evardson",
-    "photographerUrl": "https://unsplash.com/@stadinstudio",
-    "downloadBase": "https://images.unsplash.com/photo-1776152615239-1d38e1917a4f"
   },
   {
     "file": "catalog/w-tank-studio.jpg",
@@ -291,13 +281,13 @@
   },
   {
     "file": "catalog/a-scarf-wool.jpg",
-    "query": "folded wool scarf",
-    "unsplashId": "9dDJk8lvUwg",
-    "photoSlug": "photo-1609803384069-19f3e5a70e75",
-    "alt": "red and black striped textile",
-    "photographer": "Susan Wilkinson",
-    "photographerUrl": "https://unsplash.com/@susan_wilkinson",
-    "downloadBase": "https://images.unsplash.com/photo-1609803384069-19f3e5a70e75"
+    "query": "black wool scarf dark",
+    "unsplashId": "TjvKuYy2kuk",
+    "photoSlug": "photo-1644269444230-c6d1f2722e10",
+    "alt": "a man in a black suit and scarf",
+    "photographer": "Kazi Mizan",
+    "photographerUrl": "https://unsplash.com/@kaziminmizan",
+    "downloadBase": "https://images.unsplash.com/photo-1644269444230-c6d1f2722e10"
   },
   {
     "file": "catalog/lifestyle-gym-1.jpg",
