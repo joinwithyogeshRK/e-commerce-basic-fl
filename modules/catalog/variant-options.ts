@@ -139,6 +139,40 @@ export function buildOptionDimensions(variants: SelectableVariant[]): OptionDime
  * null. Returning a "closest" variant here is how a customer ends up buying
  * a size they did not choose.
  */
+/**
+ * The variant whose photograph best represents a partial selection.
+ *
+ * `resolveVariant` returns null until every dimension is chosen, which is
+ * correct for adding to a bag — you cannot buy "the Charcoal one" without a
+ * size. It is wrong for the gallery: a shopper comparing colours expects the
+ * picture to change the moment they tap Charcoal, and should not have to
+ * commit to a size to see what they are buying.
+ *
+ * So this resolves fully when it can, and otherwise falls back to the first
+ * active variant matching the chosen colour. Returns null when no colour is
+ * chosen, which leaves the gallery where the shopper left it rather than
+ * jumping back to image one.
+ */
+export function variantForDisplay(
+  variants: SelectableVariant[],
+  selection: Selection
+): SelectableVariant | null {
+  const exact = resolveVariant(variants, selection);
+  if (exact) return exact;
+
+  const swatchKey = Object.keys(selection).find((key) => SWATCH_KEY.test(key));
+  const chosen = swatchKey ? selection[swatchKey] : null;
+  if (!chosen) return null;
+
+  return (
+    variants.find(
+      (variant) =>
+        variant.isActive &&
+        swatchValueOf(selectableOptions(variant))?.toLowerCase() === chosen.toLowerCase()
+    ) ?? null
+  );
+}
+
 export function resolveVariant(
   variants: SelectableVariant[],
   selection: Selection

@@ -9,6 +9,7 @@ import {
   initialSelection,
   reachableValues,
   resolveVariant,
+  variantForDisplay,
   type SelectableVariant,
   type Selection,
 } from '@/modules/catalog/variant-options';
@@ -70,7 +71,11 @@ export default function BuyBox({
   function choose(key: string, value: string) {
     const next = { ...selection, [key]: selection[key] === value ? '' : value };
     setSelection(next);
-    onVariantChange?.(resolveVariant(variants, next));
+    // `variantForDisplay`, not `resolveVariant`: the gallery should follow a
+    // colour as soon as it is picked. Requiring a size first meant a shopper
+    // comparing Sand against Charcoal saw the same photograph for both.
+    // Buying still needs the full resolution — see `variant` above.
+    onVariantChange?.(variantForDisplay(variants, next));
   }
 
   async function addToBag() {

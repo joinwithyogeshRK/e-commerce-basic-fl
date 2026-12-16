@@ -9,6 +9,7 @@ import {
   resolveVariant,
   selectableOptions,
   toSelectableVariants,
+  variantForDisplay,
   type SelectableVariant,
 } from '@/modules/catalog/variant-options';
 
@@ -279,5 +280,49 @@ describe('variant imagery follows the colour, not the size', () => {
       images: [{ url: '/unrelated.jpg', variantId: 'someone-else' }],
     };
     expect(toSelectableVariants(noColour)[0].imageUrl).toBeNull();
+  });
+});
+
+describe('the photograph a partial selection should show', () => {
+  const sandS = variant({ size: 'S', colour: 'Sand' }, { imageUrl: '/sand.jpg' });
+  const sandM = variant({ size: 'M', colour: 'Sand' }, { imageUrl: '/sand.jpg' });
+  const charcoalS = variant({ size: 'S', colour: 'Charcoal' }, { imageUrl: '/charcoal.jpg' });
+  const charcoalM = variant({ size: 'M', colour: 'Charcoal' }, { imageUrl: '/charcoal.jpg' });
+  const variants = [sandS, sandM, charcoalS, charcoalM];
+
+  it('follows a colour before any size is chosen', () => {
+    // The bug this covers: the gallery only moved once every dimension was
+    // set, so comparing two colours showed the same picture twice.
+    const shown = variantForDisplay(variants, { size: '', colour: 'Charcoal' });
+    expect(shown?.imageUrl).toBe('/charcoal.jpg');
+  });
+
+  it('prefers the exact variant once the selection is complete', () => {
+    const shown = variantForDisplay(variants, { size: 'M', colour: 'Charcoal' });
+    expect(shown?.id).toBe(charcoalM.id);
+  });
+
+  it('shows nothing for a size alone, rather than jumping to the first image', () => {
+    // A size carries no colour information, so there is no better picture to
+    // move to — and moving anyway would yank the gallery for no reason.
+    expect(variantForDisplay(variants, { size: 'M', colour: '' })).toBeNull();
+  });
+
+  it('ignores an inactive variant when choosing the photograph', () => {
+    const discontinued = variant({ size: 'S', colour: 'Sage' }, {
+      imageUrl: '/sage.jpg',
+      isActive: false,
+    });
+    expect(variantForDisplay([...variants, discontinued], { size: '', colour: 'Sage' })).toBeNull();
+  });
+
+  it('matches a colour regardless of how it was capitalised', () => {
+    const shown = variantForDisplay(variants, { size: '', colour: 'charcoal' });
+    expect(shown?.imageUrl).toBe('/charcoal.jpg');
+  });
+
+  it('returns null for a product with no colour dimension at all', () => {
+    const plain = [variant({ size: 'S' }), variant({ size: 'M' })];
+    expect(variantForDisplay(plain, { size: '' })).toBeNull();
   });
 });
