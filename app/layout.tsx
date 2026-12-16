@@ -25,6 +25,9 @@ export const metadata: Metadata = {
     template: `%s · ${site.name}`,
   },
   description: site.description,
+  // `app/icon.svg` is picked up automatically for the tab icon; this adds the
+  // explicit /favicon.ico alias, which browsers request regardless.
+  icons: { icon: '/icon.svg', shortcut: '/icon.svg', apple: '/icon.svg' },
 };
 
 export const viewport: Viewport = {

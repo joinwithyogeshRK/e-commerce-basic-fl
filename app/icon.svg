@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+  <!--
+    The ATLASCO mark, cropped to the "A" and padded to a square.
+
+    Drawn from the same two paths as components/chrome/Wordmark.tsx rather
+    than exported separately, so the tab icon cannot drift away from the
+    header. The site had no icon at all, so every page load logged a 404 for
+    /favicon.ico and the tab showed a blank sheet.
+
+    Red ground because at 16px the mark alone is a grey smudge; the brand red
+    is what makes it findable in a row of tabs.
+  -->
+  <rect width="36" height="36" fill="#E10600"/>
+  <g fill="#FFFFFF" transform="translate(2 4)">
+    <path d="M14.6 0h7.2l10.4 28h-7.8l-1.9-5.6H10.1l-2 5.6H0L14.6 0Zm.3 16.6h5.6L18 8.9l-3.1 7.7Z"/>
+    <path d="M24.4 0h7.4l-4.2 11.4h-7.4L24.4 0Z" opacity=".55"/>
+  </g>
+</svg>
