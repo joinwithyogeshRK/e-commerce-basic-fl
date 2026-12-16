@@ -70,7 +70,16 @@ export type PlacedOrder = {
   status: string;
   paymentStatus: string;
   reservationGroupId: string;
-  reservationExpiresAt: Date;
+  /**
+   * ISO-8601, not a `Date`.
+   *
+   * This value is stored as the idempotent response for `orders.checkout`
+   * and comes back from JSONB already parsed, so a `Date` here would be a
+   * string on replay and a `Date` on the first call — the same field with
+   * two types depending on how you got there. Serialising once, at
+   * construction, makes both paths identical.
+   */
+  reservationExpiresAt: string;
 };
 
 /**
@@ -276,7 +285,7 @@ export async function placeOrder(input: PlaceOrderInput, tx: Tx): Promise<Placed
     status: order.status,
     paymentStatus: order.paymentStatus,
     reservationGroupId: reservation.value.reservationGroupId,
-    reservationExpiresAt: reservation.value.expiresAt,
+    reservationExpiresAt: reservation.value.expiresAt.toISOString(),
   };
 }
 

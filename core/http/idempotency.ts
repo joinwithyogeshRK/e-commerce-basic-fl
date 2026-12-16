@@ -37,6 +37,29 @@ import { log } from '../observability/context';
 const LEASE_TIMEOUT_MS = 60_000;
 const RECORD_TTL_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * What may legally be stored as an idempotent response.
+ *
+ * The stored value goes to Postgres as JSONB and comes back parsed, so a
+ * `Date` written here is a `string` on replay. The old signature was
+ * `<T>` with an `as T` cast at every return site, which told the compiler
+ * the round trip was lossless. It is not, and the lie cost a production
+ * 500: checkout stored `reservationExpiresAt` as a Date, replayed it as a
+ * string, and the route called `.toISOString()` on it.
+ *
+ * Constraining the generic makes that a compile error instead of a runtime
+ * one, for every caller, not just the one that was found. If a value needs
+ * a Date, serialise it before it crosses this boundary.
+ */
+export type JsonSafe =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | JsonSafe[]
+  | { [key: string]: JsonSafe };
+
 export function fingerprint(payload: unknown): string {
   return createHash('sha256').update(JSON.stringify(payload ?? null)).digest('hex');
 }
@@ -45,7 +68,7 @@ export type IdempotentOutcome<T> =
   | { status: 'executed'; value: T }
   | { status: 'replayed'; value: T };
 
-export async function withIdempotency<T>(
+export async function withIdempotency<T extends JsonSafe>(
   params: {
     scope: string;
     key: string;
@@ -212,7 +235,7 @@ export async function purgeExpiredIdempotencyRecords(limit = 500): Promise<numbe
  * Same table and same semantics as the lease version — deliberately not a
  * second idempotency system.
  */
-export async function withTransactionalIdempotency<T>(
+export async function withTransactionalIdempotency<T extends JsonSafe>(
   params: { scope: string; key: string; userId?: string | null; payload: unknown },
   tx: Tx,
   execute: () => Promise<T>

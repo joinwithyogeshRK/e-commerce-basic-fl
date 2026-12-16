@@ -56,8 +56,8 @@ export const POST = route<Body>(
       paymentStatus: order.paymentStatus,
       currency: order.currency,
       grandTotal: toNumericString(order.grandTotal),
-      /** Stock is held only until this moment. */
-      reservationExpiresAt: order.reservationExpiresAt.toISOString(),
+      /** Stock is held only until this moment. Already ISO — see PlacedOrder. */
+      reservationExpiresAt: order.reservationExpiresAt,
       replayed,
       // No payment session, no redirect URL, no provider reference. Payment
       // is a separate phase; this order is awaiting it.

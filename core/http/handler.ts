@@ -7,7 +7,7 @@ import { correlationId } from '../ids';
 import { resolveSession, SESSION_COOKIE, type SessionPrincipal } from '../security/session';
 import { requirePermission, type Permission } from '../security/rbac';
 import { enforceRateLimit, POLICIES, type RateLimitPolicy } from '../security/rate-limit';
-import { withIdempotency } from './idempotency';
+import { withIdempotency, type JsonSafe } from './idempotency';
 
 /**
  * The single HTTP boundary.
@@ -152,14 +152,29 @@ export function route<TBody = undefined, TQuery = undefined, TParams = undefined
               'An Idempotency-Key header (8–255 characters) is required for this operation.'
             );
           }
-          const outcome = await withIdempotency<TResult>(
+          /*
+           * The cast is deliberate and narrow.
+           *
+           * `withIdempotency` requires a JSON-safe value because the replay
+           * comes back parsed from JSONB, and `route()` does not constrain
+           * `TResult` — doing so would be correct but currently fails in six
+           * unrelated routes that return raw rows carrying `Date`s. Those are
+           * imprecise types rather than live bugs: a non-idempotent route
+           * serialises the same way every time, so there is no asymmetry to
+           * trip over. See docs/HANDOFF-DEV-2026-12-15.md.
+           *
+           * Every route that declares `idempotency` today returns scalars
+           * (ids, slugs, versions, statuses). If you add one that returns a
+           * Date, serialise it first — this cast will not save you.
+           */
+          const outcome = await withIdempotency<TResult & JsonSafe>(
             {
               scope: options.idempotency.scope,
               key,
               userId: principal?.userId,
               payload: rawBody ?? rawQuery,
             },
-            async () => ({ value: await handler(ctx) })
+            async () => ({ value: (await handler(ctx)) as TResult & JsonSafe })
           );
           result = outcome.value;
           replayed = outcome.status === 'replayed';
