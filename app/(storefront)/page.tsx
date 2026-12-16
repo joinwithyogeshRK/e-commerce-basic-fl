@@ -15,7 +15,10 @@ import Editorial from '@/components/home/Editorial';
 import StylePills from '@/components/home/StylePills';
 
 export const metadata: Metadata = {
-  title: `${site.name} — ${site.description}`,
+  // `absolute` opts out of the root layout's `%s · ATLASCO` template, which
+  // was appending the brand to a string that already began with it:
+  // "ATLASCO — Performance apparel… · ATLASCO".
+  title: { absolute: `${site.name} — ${site.description}` },
 };
 
 export const dynamic = 'force-dynamic';

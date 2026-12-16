@@ -166,6 +166,29 @@ describe('search', () => {
     expect(await suggestProducts('%')).toHaveLength(0);
   });
 
+  it('suggests on a word inside the title, not only the first one', async () => {
+    await publish({ title: 'Atlas Heavyweight Hoodie' });
+
+    // Every title in this catalogue leads with a brand word, so a shopper
+    // typing the thing they actually want saw an empty list.
+    const hits = await suggestProducts('hoodie');
+    expect(hits.map((h) => h.title)).toContain('Atlas Heavyweight Hoodie');
+  });
+
+  it('puts a prefix match above a mid-title match', async () => {
+    await publish({ title: 'Merino Beanie' });
+    await publish({ title: 'Beanie, Ribbed' });
+
+    const hits = await suggestProducts('beanie');
+    expect(hits.map((h) => h.title)).toEqual(['Beanie, Ribbed', 'Merino Beanie']);
+  });
+
+  it('still suggests nothing for a term in no title', async () => {
+    await publish({ title: 'Oak Linen Shirt' });
+    // Matching anywhere must not become matching everything.
+    expect(await suggestProducts('xylophone')).toHaveLength(0);
+  });
+
   it('reflects a title change in search immediately', async () => {
     const product = await publish({ title: 'Original Name' });
     await updateProduct(product.id, { version: product.version, title: 'Renamed Cashmere' }, null);

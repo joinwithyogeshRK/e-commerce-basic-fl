@@ -117,9 +117,19 @@ async function fuzzySearch(
 /**
  * Type-ahead suggestions.
  *
- * Titles only, prefix-matched, live products only. Deliberately not the same
- * code path as search: a suggestion list must be fast and predictable, and
- * ranking it by relevance makes it jump around as the shopper types.
+ * Titles only, live products only. Deliberately not the same code path as
+ * search: a suggestion list must be fast and predictable, and ranking it by
+ * relevance makes it jump around as the shopper types.
+ *
+ * Matches anywhere in the title, not just the start. Product titles here are
+ * "Atlas Heavyweight Hoodie" and "Vale Merino Crew" — brand-first — so a
+ * prefix match meant typing "hoodie" found nothing at all while the shopper
+ * watched an empty list and concluded the shop did not sell one.
+ *
+ * Prefix matches still come first. Matching anywhere without saying so would
+ * put "Merino Beanie" above "Beanie, Ribbed" for the term "beanie", which is
+ * the kind of ordering that reads as a broken search even though every row
+ * is a hit.
  */
 export async function suggestProducts(
   term: string,
@@ -141,9 +151,15 @@ export async function suggestProducts(
       and(
         eq(products.status, 'active'),
         isNull(products.deletedAt),
-        sql`${products.title} ilike ${escaped + '%'} escape '\\'`
+        sql`${products.title} ilike ${'%' + escaped + '%'} escape '\\'`
       )
     )
-    .orderBy(desc(products.onSale), products.title)
+    .orderBy(
+      // Prefix hits first, then on-sale, then alphabetical — a stable order
+      // that does not reshuffle between keystrokes.
+      sql`case when ${products.title} ilike ${escaped + '%'} escape '\\' then 0 else 1 end`,
+      desc(products.onSale),
+      products.title
+    )
     .limit(limit);
 }
