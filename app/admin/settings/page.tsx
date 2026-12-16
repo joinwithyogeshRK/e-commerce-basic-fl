@@ -3,6 +3,8 @@ import { requirePermissionPage } from '@/core/security/guards';
 import { PERMISSIONS } from '@/core/security/rbac';
 import { getCheckoutPolicy } from '@/modules/orders/checkout-config';
 import { readRazorpayConfig } from '@/modules/payments/razorpay';
+import { readShiprocketConfig } from '@/modules/shipping/shiprocket';
+import { PARCEL_DEFAULTS } from '@/modules/shipping/shipping-service';
 import { toNumericString } from '@/core/money';
 import SettingsView, { type SettingGroup } from '@/components/admin/SettingsView';
 
@@ -22,6 +24,7 @@ export default async function AdminSettingsPage() {
 
   const policy = getCheckoutPolicy();
   const razorpay = readRazorpayConfig();
+  const shiprocket = readShiprocketConfig();
   const env = process.env;
 
   const shippingValue =
@@ -29,7 +32,9 @@ export default async function AdminSettingsPage() {
       ? `Flat ${toNumericString(policy.shipping.amount)}`
       : policy.shipping.mode === 'free'
         ? 'Free on every order'
-        : 'Not set';
+        : policy.shipping.mode === 'courier'
+          ? 'Quoted live by the courier'
+          : 'Not set';
 
   const taxValue =
     policy.tax.mode === 'exclusive'
@@ -103,6 +108,54 @@ export default async function AdminSettingsPage() {
       missing: razorpay.configured
         ? []
         : razorpay.missing.map((m) => `${m} is not set — the Pay button stays hidden.`),
+    },
+    {
+      title: 'Delivery',
+      blurb:
+        'Shiprocket books the parcel and reports every courier scan. With CHECKOUT_SHIPPING_MODE=courier the delivery charge is whatever a courier quotes for that parcel to that PIN code — never a figure this application chose.',
+      rows: [
+        {
+          label: 'Provider',
+          value: shiprocket.configured ? 'Shiprocket' : 'None',
+          state: shiprocket.configured ? 'ok' : 'missing',
+        },
+        {
+          label: 'API user',
+          value: shiprocket.configured ? 'Set' : 'Missing',
+          state: shiprocket.configured ? 'ok' : 'missing',
+          variable: 'SHIPROCKET_EMAIL · SHIPROCKET_PASSWORD',
+          note: 'Shiprocket has no API keys — the credentials are an account login. Use a dedicated API user so it can be revoked on its own.',
+        },
+        {
+          label: 'Pickup location',
+          value: env.SHIPROCKET_PICKUP_LOCATION ?? 'Not set',
+          state: env.SHIPROCKET_PICKUP_LOCATION ? 'ok' : 'missing',
+          variable: 'SHIPROCKET_PICKUP_LOCATION',
+          note: 'The nickname configured in the Shiprocket dashboard, not an address. A mismatch is rejected at booking.',
+        },
+        {
+          label: 'Pickup PIN code',
+          value: env.SHIPROCKET_PICKUP_POSTCODE ?? 'Not set',
+          state: env.SHIPROCKET_PICKUP_POSTCODE ? 'ok' : 'missing',
+          variable: 'SHIPROCKET_PICKUP_POSTCODE',
+        },
+        {
+          label: 'Webhook secret',
+          value: shiprocket.configured ? 'Set' : 'Missing',
+          state: shiprocket.configured ? 'ok' : 'missing',
+          variable: 'SHIPROCKET_WEBHOOK_TOKEN',
+          note: 'Point Shiprocket at /api/v1/webhooks/shiprocket and give it this value as x-api-key.',
+        },
+        {
+          label: 'Assumed parcel',
+          value: `${PARCEL_DEFAULTS.perItemKg}kg per item`,
+          state: 'neutral',
+          note: `${PARCEL_DEFAULTS.lengthCm} × ${PARCEL_DEFAULTS.breadthCm} × ${PARCEL_DEFAULTS.heightCm}cm base. A placeholder — real weights belong on each variant, and the courier bills on the greater of actual and volumetric weight.`,
+        },
+      ],
+      missing: shiprocket.configured
+        ? []
+        : shiprocket.missing.map((m) => `${m} is not set — orders cannot be sent to a courier.`),
     },
     {
       title: 'Sign-in',

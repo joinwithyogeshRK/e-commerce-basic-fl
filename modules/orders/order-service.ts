@@ -16,7 +16,11 @@ import { resolvePrimaryWarehouseId } from '@/modules/inventory/availability';
 import { getAddress, toAddressSnapshot } from '@/modules/identity/address-service';
 import { recordAudit } from '@/modules/platform/audit-service';
 import { assertOneCurrency, computeTotals, revalidateCartLines } from './checkout-service';
-import { getCheckoutPolicy, requireConfiguredCheckout } from './checkout-config';
+import {
+  getCheckoutPolicy,
+  requireConfiguredCheckout,
+  type CheckoutPolicy,
+} from './checkout-config';
 import type { Tx } from '@/core/db/client';
 
 /**
@@ -47,6 +51,14 @@ import type { Tx } from '@/core/db/client';
 export type PlaceOrderInput = {
   /** Always from the verified session. Guests cannot place orders. */
   userId: string;
+  /**
+   * A checkout policy with the courier quote already resolved to an amount.
+   *
+   * Supplied by `checkout()`, which must do the quoting outside this
+   * transaction. Server-side only: there is no request field that reaches
+   * this, so a client cannot name its own delivery charge.
+   */
+  pricedPolicy?: CheckoutPolicy;
   /** Must belong to `userId`; verified here, not trusted from the client. */
   addressId: string;
   email?: string | null;
@@ -113,7 +125,10 @@ export async function placeOrder(input: PlaceOrderInput, tx: Tx): Promise<Placed
   const db = tx as unknown as ReturnType<typeof getDb>;
 
   /* ---------- 0. refuse before doing anything if pricing is unknown ---------- */
-  const policy = getCheckoutPolicy();
+  // `pricedPolicy` is passed in by `checkout()`, which resolved any courier
+  // quote *before* opening this transaction. Doing it here would hold a row
+  // lock open across an HTTP call to the courier.
+  const policy = input.pricedPolicy ?? getCheckoutPolicy();
   requireConfiguredCheckout(policy);
 
   /* ---------- 1. lock the cart ---------- */

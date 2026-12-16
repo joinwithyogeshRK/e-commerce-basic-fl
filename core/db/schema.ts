@@ -11,4 +11,5 @@ export * from '@/modules/inventory/schema';
 export * from '@/modules/cart/schema';
 export * from '@/modules/orders/schema';
 export * from '@/modules/payments/schema';
+export * from '@/modules/shipping/schema';
 export * from '@/modules/platform/schema';

@@ -23,7 +23,7 @@ import { minor, type Minor } from '@/core/money';
  * nobody told us otherwise.
  */
 
-const shippingModeSchema = z.enum(['unconfigured', 'free', 'flat']);
+const shippingModeSchema = z.enum(['unconfigured', 'free', 'flat', 'courier']);
 const taxModeSchema = z.enum(['unconfigured', 'none', 'inclusive', 'exclusive']);
 
 /**
@@ -43,7 +43,17 @@ const envSchema = z.object({
 export type ShippingPolicy =
   | { mode: 'unconfigured' }
   | { mode: 'free' }
-  | { mode: 'flat'; amount: Minor };
+  | { mode: 'flat'; amount: Minor }
+  /**
+   * The courier quotes it.
+   *
+   * Configured, but not yet priced: the amount depends on where the parcel is
+   * going and how big it is, so it cannot be known until there is an address.
+   * `resolveShipping` turns this into a `flat` amount for a specific delivery,
+   * and `computeTotals` refuses to price an unresolved one rather than
+   * quietly charging zero.
+   */
+  | { mode: 'courier' };
 
 export type TaxPolicy =
   | { mode: 'unconfigured' }
@@ -70,6 +80,11 @@ function readShipping(env: z.infer<typeof envSchema>): {
   switch (env.CHECKOUT_SHIPPING_MODE) {
     case 'free':
       return { policy: { mode: 'free' }, missing: [] };
+    case 'courier':
+      // Nothing more to configure here — the courier account is configured
+      // separately, and `SHIPROCKET_*` missing is reported by that module
+      // rather than duplicated into the checkout policy.
+      return { policy: { mode: 'courier' }, missing: [] };
     case 'flat':
       if (env.CHECKOUT_SHIPPING_FLAT_MINOR === undefined) {
         return {
@@ -85,7 +100,7 @@ function readShipping(env: z.infer<typeof envSchema>): {
       return {
         policy: { mode: 'unconfigured' },
         missing: [
-          'Shipping policy is not set. Define CHECKOUT_SHIPPING_MODE (free | flat) and, for flat, CHECKOUT_SHIPPING_FLAT_MINOR.',
+          'Shipping policy is not set. Define CHECKOUT_SHIPPING_MODE (free | flat | courier) and, for flat, CHECKOUT_SHIPPING_FLAT_MINOR.',
         ],
       };
   }
@@ -164,4 +179,17 @@ export function requireConfiguredCheckout(policy: CheckoutPolicy): void {
     'Checkout is not available yet: shipping and tax policy have not been configured.',
     { details: { missing: policy.missing } }
   );
+}
+
+/**
+ * Fixes a courier policy to one delivery's actual quoted amount.
+ *
+ * Leaves every other mode alone, so callers can apply it unconditionally.
+ * The returned policy is the one that gets priced, which is what keeps the
+ * figure a customer was quoted and the figure they are charged the same
+ * object rather than two separate lookups that might disagree.
+ */
+export function resolveShipping(policy: CheckoutPolicy, amount: Minor): CheckoutPolicy {
+  if (policy.shipping.mode !== 'courier') return policy;
+  return { ...policy, shipping: { mode: 'flat', amount } };
 }

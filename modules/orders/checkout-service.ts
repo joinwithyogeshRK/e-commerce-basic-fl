@@ -20,6 +20,7 @@ import { getAddress } from '@/modules/identity/address-service';
 import { withTransaction } from '@/core/db/transaction';
 import { withTransactionalIdempotency } from '@/core/http/idempotency';
 import { deriveOperationKey } from '@/modules/cart/idempotency';
+import { priceDelivery } from './delivery-pricing';
 import { placeOrder, type PlacedOrder } from './order-service';
 import {
   getCheckoutPolicy,
@@ -95,7 +96,17 @@ export type CheckoutQuote = {
   taxTotal: Minor;
   grandTotal: Minor;
   policy: CheckoutPolicy;
-  /** True only when there are lines, no issues and a priced policy. */
+  /**
+   * Delivery, when the policy is `courier`.
+   *
+   * Separate from `issues` because those are per-line — they each name a
+   * variant — and "no courier serves this PIN code" is about the order, not
+   * about any one garment in it.
+   */
+  delivery:
+    | { priced: true; courierName: string | null; estimatedDays: string | null }
+    | { priced: false; message: string };
+  /** True only when there are lines, no issues, a priced policy and a priced delivery. */
   placeable: boolean;
 };
 
@@ -324,6 +335,16 @@ export function computeTotals(lines: CheckoutLine[], policy: CheckoutPolicy): Or
   // inventing one would be inventing money.
   const discountTotal = zero;
 
+  // `courier` means "a real courier quotes this" and must have been resolved
+  // to an amount by now. Falling through to zero here would charge nothing
+  // for delivery and look exactly like a configured free-shipping store —
+  // the quiet failure this whole module exists to prevent.
+  if (policy.shipping.mode === 'courier') {
+    throw AppError.validation(
+      'Delivery has not been priced for this address yet.'
+    );
+  }
+
   const shippingTotal =
     policy.shipping.mode === 'flat' ? policy.shipping.amount : zero;
 
@@ -387,9 +408,20 @@ export async function quoteCheckout(
   // the issue is already on the list, and `placeable` is already false.
   const currencyAgreed = resolveSingleCurrency(lines.map((l) => l.currency)).ok;
 
+  // Delivery is priced before totals, because under a `courier` policy the
+  // shipping charge is not a constant — it is what a courier quotes for this
+  // parcel to this PIN code. A failure here adds an issue and leaves the
+  // quote unpriced rather than charging zero.
+  const itemCount = lines.reduce((n, l) => n + l.quantity, 0);
+  const delivery = await priceDelivery(
+    { policy, userId, addressId: options.addressId, itemCount },
+    db
+  );
+  const pricedPolicy = delivery.priced ? delivery.policy : policy;
+
   const totals =
-    policy.configured && currencyAgreed
-      ? computeTotals(lines, policy)
+    policy.configured && currencyAgreed && delivery.priced
+      ? computeTotals(lines, pricedPolicy)
       : {
           subtotal:
             currencyAgreed && lines.length > 0 ? add(...lines.map((l) => l.lineSubtotal)) : zero,
@@ -412,7 +444,19 @@ export async function quoteCheckout(
     currency: lines[0]?.currency ?? cart.currency,
     ...totals,
     policy,
-    placeable: policy.configured && currencyAgreed && lines.length > 0 && blocking.length === 0,
+    placeable:
+      policy.configured &&
+      currencyAgreed &&
+      delivery.priced &&
+      lines.length > 0 &&
+      blocking.length === 0,
+    delivery: delivery.priced
+      ? {
+          priced: true as const,
+          courierName: delivery.courierName,
+          estimatedDays: delivery.estimatedDays,
+        }
+      : { priced: false as const, message: delivery.message },
   };
 }
 
@@ -486,6 +530,33 @@ export async function checkout(
   },
   operationKey: string
 ): Promise<{ order: PlacedOrder; replayed: boolean }> {
+  // Delivery is priced here, before the transaction opens. Two reasons: an
+  // HTTP call to the courier must not run with a cart row locked, and the
+  // amount charged has to be one the courier actually quoted for this
+  // address — not a constant, and never a figure from the request.
+  const basePolicy = getCheckoutPolicy();
+  let pricedPolicy = basePolicy;
+
+  if (basePolicy.shipping.mode === 'courier') {
+    const db = getDb();
+    const quoted = await quoteCheckout(userId, { addressId: input.addressId });
+    const pricing = await priceDelivery(
+      {
+        policy: basePolicy,
+        userId,
+        addressId: input.addressId,
+        itemCount: quoted.lines.reduce((n, l) => n + l.quantity, 0),
+      },
+      db
+    );
+    if (!pricing.priced) {
+      // Refusing is the only honest option: an unpriced delivery that goes
+      // ahead is a parcel the business pays to send.
+      throw AppError.validation(pricing.message);
+    }
+    pricedPolicy = pricing.policy;
+  }
+
   const outcome = await withTransaction(
     async (tx) =>
       withTransactionalIdempotency(
@@ -499,7 +570,7 @@ export async function checkout(
           },
         },
         tx,
-        () => placeOrder({ userId, ...input }, tx)
+        () => placeOrder({ userId, ...input, pricedPolicy }, tx)
       ),
     { name: 'orders.checkout' }
   );
