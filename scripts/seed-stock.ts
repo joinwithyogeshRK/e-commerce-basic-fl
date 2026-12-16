@@ -2,6 +2,7 @@ import '@/core/config/load-env';
 import { getDb, closeDb } from '@/core/db/client';
 import { receiveStock } from '@/modules/inventory/stock-service';
 import { productVariants, products } from '@/modules/catalog/schema';
+import { inventory } from '@/modules/inventory/schema';
 import { and, eq, isNull } from 'drizzle-orm';
 
 /**
@@ -20,10 +21,16 @@ import { and, eq, isNull } from 'drizzle-orm';
  * be exercised end to end against a deployed environment. Do not run this
  * against a database holding real trading stock.
  *
- *   npx tsx scripts/seed-stock.ts [quantity]
+ * Receipts accumulate, so running this twice gives every variant twice the
+ * stock. `--only-missing` receives into variants that have no inventory
+ * record at all, which is what you want after adding products to a catalogue
+ * that is already stocked.
+ *
+ *   npx tsx scripts/seed-stock.ts [quantity] [--only-missing]
  */
 async function main() {
-  const quantity = Number(process.argv[2] ?? 25);
+  const onlyMissing = process.argv.includes('--only-missing');
+  const quantity = Number(process.argv.find((a) => /^\d+$/.test(a)) ?? 25);
   if (!Number.isInteger(quantity) || quantity < 1) {
     throw new Error(`quantity must be a positive integer, got: ${process.argv[2]}`);
   }
@@ -44,10 +51,21 @@ async function main() {
       )
     );
 
-  console.log(`[stock] receiving ${quantity} units into ${rows.length} active variants`);
+  // Variants that already have a balance, so `--only-missing` can skip them
+  // rather than stacking a second receipt on top.
+  const stocked = new Set(
+    (await db.select({ variantId: inventory.variantId }).from(inventory)).map((r) => r.variantId)
+  );
+
+  const targets = onlyMissing ? rows.filter((r) => !stocked.has(r.id)) : rows;
+
+  console.log(
+    `[stock] receiving ${quantity} units into ${targets.length} variants` +
+      (onlyMissing ? ` (${rows.length - targets.length} already stocked, skipped)` : '')
+  );
 
   let received = 0;
-  for (const variant of rows) {
+  for (const variant of targets) {
     try {
       await receiveStock(
         {
@@ -66,7 +84,7 @@ async function main() {
     }
   }
 
-  console.log(`[stock] ${received}/${rows.length} variants stocked`);
+  console.log(`[stock] ${received}/${targets.length} variants stocked`);
   console.log('[stock] DEVELOPMENT DATA — not a record of real inventory');
   await closeDb();
 }
