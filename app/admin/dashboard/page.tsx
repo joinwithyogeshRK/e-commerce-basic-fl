@@ -1,15 +1,10 @@
-import type { Metadata } from 'next';
-import RouteSkeleton from '@/components/system/RouteSkeleton';
+import { redirect } from 'next/navigation';
 
-export const metadata: Metadata = { title: 'Admin dashboard' };
-
+/**
+ * `/admin/dashboard` was a placeholder describing the overview that
+ * `/admin` already is. Two routes for one screen, one of them empty, so this
+ * sends anyone with the old link to the real page.
+ */
 export default function Page() {
-  return (
-    <RouteSkeleton
-      area="Admin"
-      title="Admin dashboard"
-      description="Platform-wide operational overview."
-      dependsOn={['Reporting read models']}
-    />
-  );
+  redirect('/admin');
 }

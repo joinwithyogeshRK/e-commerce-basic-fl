@@ -3,11 +3,6 @@ import { Roboto_Condensed, Instrument_Sans } from 'next/font/google';
 import './globals.css';
 import { site } from '@/lib/site';
 import { ToastProvider } from '@/lib/toast';
-import { CartProvider } from '@/components/cart/CartProvider';
-import Header from '@/components/chrome/Header';
-import Footer from '@/components/chrome/Footer';
-import CartDrawer from '@/components/cart/CartDrawer';
-import StickyCartBar from '@/components/cart/StickyCartBar';
 
 /** Condensed grotesque for everything structural — headings, prices, buttons. */
 const condensed = Roboto_Condensed({
@@ -38,21 +33,23 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
+/**
+ * Document shell only.
+ *
+ * The storefront chrome — header, footer, cart drawer, sticky bag bar — used
+ * to live here, which meant the admin rendered inside a shop: its own header
+ * below the shop's, and a floating "1 item in your bag" bar over the orders
+ * table. Worse, every admin page loaded and ran the cart provider.
+ *
+ * So the shop now lives in the `(storefront)` route group with its own
+ * layout, and this holds only what genuinely belongs to every page: fonts,
+ * the stylesheet, and toasts, which both surfaces use.
+ */
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${condensed.variable} ${body.variable}`}>
       <body className="min-h-screen bg-base font-sans text-ink">
-        <ToastProvider>
-          <CartProvider>
-            <Header />
-            <main id="main" className="min-h-[60vh]">
-              {children}
-            </main>
-            <Footer />
-            <CartDrawer />
-            <StickyCartBar />
-          </CartProvider>
-        </ToastProvider>
+        <ToastProvider>{children}</ToastProvider>
       </body>
     </html>
   );

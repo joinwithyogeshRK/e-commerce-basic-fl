@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import {
   configuredCheckout,
+  unconfiguredCheckout,
   createCheckoutFixture,
   db,
   ensureRoles,
@@ -59,25 +60,29 @@ describe('shipping and tax configuration', () => {
   });
 
   it('blocks placement entirely while unconfigured', async () => {
-    const f = await createCheckoutFixture({ stock: 5, quantity: 1 });
+    await unconfiguredCheckout(async () => {
+      const f = await createCheckoutFixture({ stock: 5, quantity: 1 });
 
-    await expect(
-      checkout(f.userId, { addressId: f.addressId }, randomUUID())
-    ).rejects.toThrow(/not available yet/i);
+      await expect(
+        checkout(f.userId, { addressId: f.addressId }, randomUUID())
+      ).rejects.toThrow(/not available yet/i);
 
-    expect(await db().select().from(orders)).toHaveLength(0);
-    // And no stock was held by the attempt.
-    expect((await readInventory(f.variantId, f.warehouseId)).reserved).toBe(0);
+      expect(await db().select().from(orders)).toHaveLength(0);
+      // And no stock was held by the attempt.
+      expect((await readInventory(f.variantId, f.warehouseId)).reserved).toBe(0);
+    });
   });
 
   it('returns a quote with no totals at all while unconfigured', async () => {
-    const f = await createCheckoutFixture({ stock: 5, quantity: 1 });
-    const quote = await quoteCheckout(f.userId);
+    await unconfiguredCheckout(async () => {
+      const f = await createCheckoutFixture({ stock: 5, quantity: 1 });
+      const quote = await quoteCheckout(f.userId);
 
-    expect(quote.policy.configured).toBe(false);
-    expect(quote.placeable).toBe(false);
-    // The lines are real; only the pricing is withheld.
-    expect(quote.lines).toHaveLength(1);
+      expect(quote.policy.configured).toBe(false);
+      expect(quote.placeable).toBe(false);
+      // The lines are real; only the pricing is withheld.
+      expect(quote.lines).toHaveLength(1);
+    });
   });
 
   it('adds flat shipping when the business has configured it', async () => {

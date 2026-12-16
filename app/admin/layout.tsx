@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import AdminShell from '@/components/admin/AdminShell';
+import AdminShell, { type AdminNavItem } from '@/components/admin/AdminShell';
 import AdminSignIn from '@/components/admin/AdminSignIn';
 import { getPrincipal, isDatabaseConfigured } from '@/core/security/guards';
 import { PERMISSIONS } from '@/core/security/rbac';
@@ -42,10 +42,55 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   }
 
   return (
-    <AdminShell identity={principal.phoneE164 ?? principal.email ?? 'signed in'} roles={principal.roles}>
+    <AdminShell
+      nav={navFor(principal.permissions)}
+      identity={maskIdentity(principal.phoneE164 ?? principal.email ?? 'signed in')}
+      roles={principal.roles}
+    >
       {children}
     </AdminShell>
   );
+}
+
+/**
+ * Every admin destination, with the permission that actually opens it.
+ *
+ * Kept beside the layout so the nav and the guard cannot drift: a page that
+ * gains a stricter `requirePermissionPage` and is not updated here starts
+ * offering a link that 403s, which is the bug this table exists to prevent.
+ */
+const DESTINATIONS: (AdminNavItem & { permission: string })[] = [
+  { href: '/admin', label: 'Overview', group: 'Operations', permission: PERMISSIONS.ORDER_READ_ANY },
+  { href: '/admin/orders', label: 'Orders', group: 'Operations', permission: PERMISSIONS.ORDER_READ_ANY },
+  { href: '/admin/inventory', label: 'Inventory', group: 'Operations', permission: PERMISSIONS.INVENTORY_READ },
+  { href: '/admin/returns', label: 'Returns', group: 'Operations', permission: PERMISSIONS.RETURN_MANAGE_ANY },
+  { href: '/admin/products', label: 'Products', group: 'Catalogue', permission: PERMISSIONS.PRODUCT_READ_ANY },
+  { href: '/admin/categories', label: 'Categories', group: 'Catalogue', permission: PERMISSIONS.CATEGORY_WRITE },
+  { href: '/admin/brands', label: 'Brands', group: 'Catalogue', permission: PERMISSIONS.BRAND_WRITE },
+  { href: '/admin/reviews', label: 'Reviews', group: 'Catalogue', permission: PERMISSIONS.REVIEW_MODERATE },
+  { href: '/admin/promotions', label: 'Promotions', group: 'Growth', permission: PERMISSIONS.PROMOTION_WRITE },
+  { href: '/admin/reports', label: 'Reports', group: 'Growth', permission: PERMISSIONS.REPORT_READ },
+  { href: '/admin/users', label: 'Users', group: 'Administration', permission: PERMISSIONS.USER_READ_ANY },
+  { href: '/admin/audit-logs', label: 'Audit', group: 'Administration', permission: PERMISSIONS.AUDIT_READ },
+  { href: '/admin/settings', label: 'Settings', group: 'Administration', permission: PERMISSIONS.SETTINGS_WRITE },
+];
+
+function navFor(permissions: Set<string>): AdminNavItem[] {
+  return DESTINATIONS.filter((d) => permissions.has(d.permission)).map(
+    ({ href, label, group }) => ({ href, label, group })
+  );
+}
+
+/**
+ * `+919876543210` → `+9198*****210`.
+ *
+ * Their own number, so this is modest — but it sits in a sticky bar through
+ * every screen share and screenshot of the admin, and the rest of the
+ * application already refuses to render a number in full.
+ */
+function maskIdentity(value: string): string {
+  if (!value.startsWith('+') || value.length < 8) return value;
+  return `${value.slice(0, 5)}${'*'.repeat(value.length - 8)}${value.slice(-3)}`;
 }
 
 function DatabaseNotConfigured() {

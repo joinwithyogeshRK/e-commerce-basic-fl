@@ -28,6 +28,7 @@ const TABLES = [
   'inventory',
   'order_status_history',
   'order_items',
+  'payment_attempts',
   'orders',
   'cart_items',
   'carts',
@@ -378,6 +379,37 @@ export async function readMovements(variantId: string) {
  * order must state a policy, exactly as a deployment would. Restored
  * afterwards so the unconfigured path stays testable.
  */
+/**
+ * Runs `fn` with checkout policy explicitly ABSENT.
+ *
+ * The mirror of `configuredCheckout`, and needed for the same reason. Tests
+ * that assert the unconfigured behaviour used to rely on the ambient
+ * environment simply not having those variables — true until someone set
+ * them in `.env.local` to exercise checkout locally, at which point two
+ * tests started failing for a reason that had nothing to do with the code
+ * they cover. A test that asserts the absence of configuration has to create
+ * that absence.
+ */
+export async function unconfiguredCheckout<T>(fn: () => Promise<T>): Promise<T> {
+  const keys = [
+    'CHECKOUT_SHIPPING_MODE',
+    'CHECKOUT_SHIPPING_FLAT_MINOR',
+    'CHECKOUT_TAX_MODE',
+    'CHECKOUT_TAX_BPS',
+  ] as const;
+  const previous = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  for (const k of keys) delete process.env[k];
+
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 export async function configuredCheckout<T>(
   fn: () => Promise<T>,
   policy: { shipping?: string; shippingFlat?: string; tax?: string; taxBps?: string } = {}

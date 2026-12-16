@@ -25,7 +25,8 @@
     "db:migrate:test": "APP_ENV=test tsx scripts/migrate.ts",
     "db:seed:catalog": "tsx scripts/seed-catalog.ts",
     "rbac:sync": "tsx scripts/rbac-sync.ts",
-    "rbac:check": "tsx scripts/rbac-sync.ts --check"
+    "rbac:check": "tsx scripts/rbac-sync.ts --check",
+    "grant": "tsx scripts/grant-role.ts"
   },
   "dependencies": {
     "@neon/config": "^1.14.22",

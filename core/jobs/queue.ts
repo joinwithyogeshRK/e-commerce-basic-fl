@@ -15,6 +15,16 @@ import { AppError } from '../errors/app-error';
  * Jobs must be written to be idempotent, because at-least-once delivery is the
  * only guarantee available — a worker can die after doing the work but before
  * marking the row complete.
+ *
+ * ── One clock ──────────────────────────────────────────────────────────────
+ * `run_at` is compared against the database's `now()` when claiming, so a job
+ * with no explicit delay is stamped by the database too, not by the Node
+ * process that enqueued it. Those are different clocks: the application runs
+ * on serverless instances and the database is elsewhere, and a few
+ * milliseconds of ordinary skew is enough for a just-enqueued job to be in
+ * its own future and get skipped. It would be picked up on the next poll, so
+ * the symptom is a job that is simply late for no reason — which is exactly
+ * the kind of thing nobody ever manages to reproduce.
  */
 
 export type EnqueueOptions = {
@@ -45,7 +55,10 @@ export async function enqueue<T extends JobType>(
       type,
       queue: options.queue ?? 'default',
       payload: parsed.data as Record<string, unknown>,
-      runAt: options.runAt ?? new Date(),
+      // The database stamps it, not this process — see "One clock" above. An
+      // explicit delay is still the caller's own Date, because a caller
+      // asking for "in ten minutes" has already chosen its reference.
+      runAt: options.runAt ?? sql`now()`,
       priority: options.priority ?? 0,
       maxAttempts: options.maxAttempts ?? 5,
       uniqueKey: options.uniqueKey ?? null,

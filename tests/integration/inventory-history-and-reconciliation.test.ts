@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import {
@@ -420,17 +421,30 @@ describe('reconciliation as a scheduled job', () => {
     await receiveStock({ variantId: f.variantId, quantity: 20 }, null);
     await db().update(inventory).set({ onHand: 25 }).where(eq(inventory.variantId, f.variantId));
 
-    await enqueue(JOB_TYPES.RECONCILE_INVENTORY, {}, { uniqueKey: 'test:reconcile' });
-    const summary = await runJobBatch({ limit: 5 });
+    // A fresh unique key each run. `enqueue` is ON CONFLICT DO NOTHING, so a
+    // fixed key silently returns null if a row with it survives anywhere —
+    // and the test would then be asserting about somebody else's job.
+    const jobId = await enqueue(
+      JOB_TYPES.RECONCILE_INVENTORY,
+      {},
+      { uniqueKey: `test:reconcile:${randomUUID()}` }
+    );
+    expect(jobId).not.toBeNull();
 
-    expect(summary.succeeded).toBeGreaterThanOrEqual(1);
+    await runJobBatch({ limit: 5 });
 
     const [job] = await db()
       .select()
       .from(backgroundJobs)
-      .where(eq(backgroundJobs.type, JOB_TYPES.RECONCILE_INVENTORY));
+      .where(eq(backgroundJobs.id, jobId!));
 
-    expect(job.status).toBe('succeeded');
+    // Asserted on this job rather than on the batch's success count, which is
+    // shared state: a count of one proves something ran, not that this did.
+    // `lastError` is in the message because a bare "expected queued to be
+    // succeeded" cannot say whether the job was never claimed or threw.
+    expect(job.status, `job ${jobId} ended ${job.status}: ${job.lastError ?? 'no detail'}`).toBe(
+      'succeeded'
+    );
     // `completeJob` persists the handler summary into `last_error`, which
     // doubles as the job's diagnostic field. Confusing naming, but it is the
     // existing contract and not this phase's to change.
