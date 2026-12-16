@@ -1,0 +1,42 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      /* No ground here: the root composition owns it. A fill on a scene root
+         would paint over the shot this one dissolves out of. */
+    }
+    /* The plate is sized to the frame and covers it; GSAP owns its transform,
+       so no CSS transform is set here. */
+    #s3-plate {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+    }
+  </style>
+  <div data-hf-id="hf-3xc5" id="root" data-composition-id="s3" data-width="1920" data-height="1080">
+    <!-- Shot 3 — hood, two metal eyelets, two drawcords. Carries the focus pull. -->
+    <img data-color-grading="{&quot;preset&quot;:null,&quot;intensity&quot;:1,&quot;adjust&quot;:{&quot;exposure&quot;:0.26,&quot;contrast&quot;:0.14,&quot;highlights&quot;:-0.3,&quot;shadows&quot;:0,&quot;whites&quot;:0,&quot;blacks&quot;:0.04,&quot;temperature&quot;:0,&quot;tint&quot;:0,&quot;vibrance&quot;:0,&quot;saturation&quot;:-1},&quot;details&quot;:{&quot;vignette&quot;:0.34,&quot;vignetteMidpoint&quot;:0.42,&quot;vignetteRoundness&quot;:0,&quot;vignetteFeather&quot;:0.72,&quot;grain&quot;:0.035,&quot;grainSize&quot;:0.25,&quot;grainRoughness&quot;:0.5},&quot;effects&quot;:{&quot;blur&quot;:0.42,&quot;pixelate&quot;:0,&quot;chromaBleed&quot;:0,&quot;tapeDamage&quot;:0,&quot;tapeTracking&quot;:0,&quot;tapeNoise&quot;:1,&quot;tapeSpeed&quot;:0.5,&quot;filmArtifacts&quot;:0,&quot;halftone&quot;:0,&quot;halftoneSize&quot;:0,&quot;twoInkPrint&quot;:0,&quot;twoInkPrintSize&quot;:0,&quot;ascii&quot;:0,&quot;asciiSize&quot;:0.06578947368421052,&quot;asciiInvert&quot;:0,&quot;asciiStyle&quot;:0,&quot;asciiColor&quot;:1,&quot;asciiRotation&quot;:0,&quot;dither&quot;:0,&quot;ditherSize&quot;:0,&quot;bloom&quot;:0,&quot;bloomRadius&quot;:8,&quot;monoScreen&quot;:0,&quot;monoScreenSize&quot;:0,&quot;monoScreenAngle&quot;:0,&quot;monoScreenSpread&quot;:0,&quot;monoScreenShape&quot;:0,&quot;monoScreenInvert&quot;:0,&quot;scanlines&quot;:0,&quot;scanlineCount&quot;:0,&quot;scanlineSoftness&quot;:0,&quot;chromaticAberration&quot;:0,&quot;chromaticAngle&quot;:0,&quot;crtCurvature&quot;:0,&quot;digitalGlitch&quot;:0,&quot;digitalGlitchColorSplit&quot;:0,&quot;digitalGlitchLineTear&quot;:0,&quot;digitalGlitchPixelate&quot;:0,&quot;digitalGlitchBlockAmount&quot;:0,&quot;digitalGlitchBlockDisplacement&quot;:0,&quot;digitalGlitchBlockOpacity&quot;:0,&quot;digitalGlitchSpeed&quot;:0,&quot;engraving&quot;:0,&quot;engravingSpacing&quot;:0.4117647058823529,&quot;engravingMinThickness&quot;:0.2,&quot;engravingMaxThickness&quot;:0.4571428571428572,&quot;engravingAngle&quot;:0.25,&quot;engravingContrast&quot;:0.4666666666666667,&quot;engravingSharpness&quot;:0.59,&quot;engravingWave&quot;:0.2,&quot;engravingWaveFrequency&quot;:0.2222222222222222,&quot;crosshatch&quot;:0,&quot;crosshatchSpacing&quot;:0.28,&quot;crosshatchThickness&quot;:0.25,&quot;crosshatchAngle&quot;:0.25,&quot;crosshatchContrast&quot;:0.3333333333333333,&quot;crosshatchEdges&quot;:0.5,&quot;crosshatchLineWeight&quot;:0,&quot;crosshatchWave&quot;:0.33,&quot;crosshatchWaveFrequency&quot;:0.2222222222222222,&quot;kuwahara&quot;:0,&quot;kuwaharaRadius&quot;:0.14285714285714285,&quot;kuwaharaSharpness&quot;:0.3125,&quot;kuwaharaSaturation&quot;:0.5},&quot;lut&quot;:null,&quot;colorSpace&quot;:&quot;rec709&quot;}" data-hf-id="hf-6yp3" id="s3-plate" class="clip" data-start="0" data-duration="3.9" data-layout-allow-overflow="" src="assets/s3-hardware.jpg" alt="">
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // Camera move: a slider, so linear. One hero move per shot.
+    tl.fromTo("#s3-plate", { scale: 1.05 }, { scale: 1.105, duration: 3.9, ease: "none" }, 0);
+    // Dissolve in under the outgoing plate, which holds opaque until its host ends.
+    tl.fromTo("#s3-plate", { opacity: 0 }, { opacity: 1, duration: 0.7, ease: "none" }, 0);
+    // The hero move of this shot: a focus pull onto the eyelets and cords. The
+    // blur is the media treatment's own, animated through its seek-safe custom
+    // property, so it stays a media treatment and never a CSS filter.
+    tl.fromTo(
+      "#s3-plate",
+      { "--hf-color-grading-blur": 0.42 },
+      { "--hf-color-grading-blur": 0, duration: 1.1, ease: "power2.out" },
+      0,
+    );
+    window.__timelines["s3"] = tl;
+  </script>
+</template>

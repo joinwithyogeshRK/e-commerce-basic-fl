@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        /* ATLASCO tokens, from tailwind.config.ts / app/globals.css */
+        --ground: #0b0b0b;
+        --ink: #e6e6e6;
+        --red: #e10600;
+        /* The wordmark's shear, reused by the hero rules and the offer flags. */
+        --shear: 14deg;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--ground);
+      }
+      #root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        background: var(--ground);
+      }
+      /* Paint order. Each shot sits above the one it dissolves out of, and the
+         red rule sits above every shot. */
+      #s1 {
+        z-index: 1;
+      }
+      #s2 {
+        z-index: 2;
+      }
+      #s3 {
+        z-index: 3;
+      }
+      #s4 {
+        z-index: 4;
+      }
+      #s5 {
+        z-index: 5;
+      }
+      #rule {
+        z-index: 10;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="15"
+      data-width="1920"
+      data-height="1080"
+    >
+      <!-- Shots. One lane: they only ever overlap by a dissolve, and the
+           incoming plate is opaque before the outgoing host ends. Paint order
+           is z-index, set in each scene. -->
+      <div
+        id="s1"
+        data-composition-id="s1"
+        data-composition-src="compositions/s1.html"
+        data-start="0"
+        data-duration="4.2"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="s2"
+        data-composition-id="s2"
+        data-composition-src="compositions/s2.html"
+        data-start="3.5"
+        data-duration="4.3"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="s3"
+        data-composition-id="s3"
+        data-composition-src="compositions/s3.html"
+        data-start="7.1"
+        data-duration="3.9"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="s4"
+        data-composition-id="s4"
+        data-composition-src="compositions/s4.html"
+        data-start="10.3"
+        data-duration="3.6"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="s5"
+        data-composition-id="s5"
+        data-composition-src="compositions/s5.html"
+        data-start="13.2"
+        data-duration="1.8"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- The one red accent in the loop, on its own lane because it overlaps
+           the shots. -->
+      <div
+        id="rule"
+        data-composition-id="rule"
+        data-composition-src="compositions/rule.html"
+        data-start="6.95"
+        data-duration="1.4"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+    </div>
+    <script>
+      // The root carries no motion of its own; every move lives in its shot.
+      const tl = gsap.timeline({ paused: true });
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

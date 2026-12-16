@@ -132,6 +132,11 @@ export default async function HomePage() {
           href={`/product/${feature.slug}`}
           image="/brand/banner-split.jpg"
           alt=""
+          video={{
+            mp4: '/video/spotlight.mp4',
+            webm: '/video/spotlight.webm',
+            poster: '/video/spotlight-poster.jpg',
+          }}
         />
       )}
 

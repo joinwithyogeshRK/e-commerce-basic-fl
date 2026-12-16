@@ -1,0 +1,5 @@
+# Render output and tool artifacts. The delivered files live in public/video/;
+# everything here can be rebuilt with `hyperframes render`.
+renders/
+.hyperframes/
+node_modules/

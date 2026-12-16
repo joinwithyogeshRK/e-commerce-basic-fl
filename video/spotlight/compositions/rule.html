@@ -1,0 +1,42 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    /* The one red mark in the loop: a hairline wipe edge leaning on the
+       wordmark's 14 degree shear. A rule, never a glow — no blur, no spread. */
+    #rule-line {
+      position: absolute;
+      left: 0;
+      top: -220px;
+      width: 3px;
+      height: 1520px;
+      background: var(--red, #e10600);
+    }
+  </style>
+  <div id="root" data-composition-id="rule" data-width="1920" data-height="1080">
+    <div
+      id="rule-line"
+      class="clip"
+      data-start="0"
+      data-duration="1.4"
+      data-layout-allow-overflow
+    ></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // Travel: left of frame to right of frame, constant speed, on the shear.
+    tl.fromTo(
+      "#rule-line",
+      { x: -240, rotation: 14 },
+      { x: 2180, rotation: 14, duration: 1.4, ease: "none" },
+      0,
+    );
+    // Opacity rides in and out on its own so the travel never snaps on.
+    tl.fromTo("#rule-line", { opacity: 0 }, { opacity: 0.42, duration: 0.45, ease: "none" }, 0);
+    tl.to("#rule-line", { opacity: 0, duration: 0.55, ease: "none" }, 0.85);
+    window.__timelines["rule"] = tl;
+  </script>
+</template>
