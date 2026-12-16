@@ -285,6 +285,15 @@ export function serializeOrderDetail(order: OrderDetail) {
       tax: toNumericString(order.taxTotal),
       grandTotal: toNumericString(order.grandTotal),
     },
+    /**
+     * The same total, untouched.
+     *
+     * Razorpay is charged in minor units and so is this column, so the
+     * payment step uses this rather than parsing the display string back —
+     * a round trip through a decimal string and a float is exactly how a
+     * rupee goes missing.
+     */
+    grandTotalMinor: order.grandTotal,
     shippingAddress: order.shippingAddress,
     placedAt: order.placedAt?.toISOString() ?? null,
     cancelledAt: order.cancelledAt?.toISOString() ?? null,

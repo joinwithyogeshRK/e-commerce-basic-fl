@@ -1,9 +1,12 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { AlertTriangle, ChevronLeft } from 'lucide-react';
 import { money } from '@/lib/format';
+import PayNowButton from '@/components/payments/PayNowButton';
 import { statusTone } from './OrderHistoryView';
 
 /**
@@ -22,6 +25,7 @@ type OrderDetail = {
   totals: {
     subtotal: string; discount: string; shipping: string; tax: string; grandTotal: string;
   };
+  grandTotalMinor: number;
   shippingAddress: Record<string, unknown>;
   placedAt: string | null;
   cancelledAt: string | null;
@@ -39,10 +43,34 @@ type OrderDetail = {
   history: { fromStatus: string | null; toStatus: string; note: string | null; at: string }[];
 };
 
-export default function OrderDetailView({ order }: { order: OrderDetail }) {
+export default function OrderDetailView({
+  order,
+  paymentsConfigured,
+}: {
+  order: OrderDetail;
+  paymentsConfigured: boolean;
+}) {
   const price = (v: string) => money(Number(v), order.currency);
   const address = order.shippingAddress as Record<string, string | null>;
   const awaitingPayment = order.status === 'pending' && order.paymentStatus === 'unpaid';
+  const router = useRouter();
+  const search = useSearchParams();
+  // `?pay=1` is checkout saying "open the payment window for me". It is a
+  // hint, not state: refreshing without it simply shows the button.
+  const [autoOpen] = useState(() => search.get('pay') === '1');
+  const canPay = awaitingPayment && paymentsConfigured;
+
+  // Drop `pay=1` once it has been read, so a reload does not reopen Razorpay
+  // and the back button does not land on a half-finished payment.
+  useEffect(() => {
+    if (!autoOpen) return;
+    const next = new URLSearchParams(search.toString());
+    next.delete('pay');
+    const query = next.toString();
+    router.replace(`/account/orders/${order.orderNumber}${query ? `?${query}` : ''}`, {
+      scroll: false,
+    });
+  }, [autoOpen, order.orderNumber, router, search]);
 
   return (
     <div className="shell py-10">
@@ -89,9 +117,27 @@ export default function OrderDetailView({ order }: { order: OrderDetail }) {
                   })}
                 </>
               )}
-              . Online payment is not available yet — we will be in touch to arrange it.
+              .{' '}
+              {paymentsConfigured
+                ? 'Complete the payment to confirm it.'
+                : 'Online payment is not available yet — we will be in touch to arrange it.'}
             </p>
           </div>
+        </div>
+      )}
+
+      {canPay && (
+        <div className="mt-5 max-w-md">
+          <PayNowButton
+            orderNumber={order.orderNumber}
+            amountMinor={order.grandTotalMinor}
+            currency={order.currency}
+            prefill={{ name: address.fullName, phone: address.phone }}
+            autoOpen={autoOpen}
+            // The webhook has landed and the order is paid; re-render from
+            // the server rather than patching a status in place.
+            onConfirmed={() => router.refresh()}
+          />
         </div>
       )}
 

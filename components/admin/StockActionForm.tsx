@@ -35,7 +35,7 @@ const COPY: Record<StockAction, { title: string; verb: string; endpoint: string;
     title: 'Receive stock',
     verb: 'Record receipt',
     endpoint: 'receipts',
-    blurb: 'Adds units Atlas & Oak now physically holds.',
+    blurb: 'Adds units the store now physically holds.',
   },
   adjust: {
     title: 'Adjust stock',

@@ -85,6 +85,13 @@
       "when": 1797062030686,
       "tag": "0011_drop_order_commission",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797397675769,
+      "tag": "0012_majestic_lady_mastermind",
+      "breakpoints": true
     }
   ]
 }

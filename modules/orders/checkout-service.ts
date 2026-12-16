@@ -26,6 +26,7 @@ import {
   requireConfiguredCheckout,
   type CheckoutPolicy,
 } from './checkout-config';
+import { isRazorpayConfigured } from '@/modules/payments/razorpay';
 
 /** Idempotency namespace for order creation. */
 export const CHECKOUT_SCOPE = 'orders.checkout';
@@ -444,6 +445,9 @@ export function serializeQuote(quote: CheckoutQuote) {
         // unconfigured total as zero if there is no number to render.
         null,
     checkoutConfigured: quote.policy.configured,
+    // Whether a card can actually be charged, which is a separate question
+    // from whether shipping and tax policy exist. Neither implies the other.
+    paymentsConfigured: isRazorpayConfigured(),
     configurationMissing: quote.policy.configured ? [] : quote.policy.missing,
     placeable: quote.placeable,
   };

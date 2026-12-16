@@ -49,6 +49,7 @@ type Quote = {
     grandTotal: string;
   } | null;
   checkoutConfigured: boolean;
+  paymentsConfigured: boolean;
   configurationMissing: string[];
   placeable?: boolean;
 };
@@ -115,7 +116,13 @@ export default function CheckoutPage() {
         operationKey: operationKey('checkout'),
       });
       await refresh();
-      router.push(`/account/orders/${order.orderNumber}?placed=1`);
+      // Payment happens on the order page, not here: the order exists by
+      // then, so a customer who closes the Razorpay window — or reloads, or
+      // comes back tomorrow — lands somewhere that can still take the money.
+      // `pay=1` just means "open it for me now" and is safe to lose.
+      router.push(
+        `/account/orders/${order.orderNumber}?placed=1${quote?.paymentsConfigured ? '&pay=1' : ''}`
+      );
     } catch (e) {
       const message = e instanceof ApiError ? e.message : 'Could not place the order.';
       toast(message, 'error');
@@ -286,10 +293,15 @@ export default function CheckoutPage() {
                     <span className="min-w-0">
                       <span className="block font-display text-[15px] font-bold uppercase text-ink-bright">
                         {a.fullName}
+                        {/* A real space, not just the margin — without it a
+                            screen reader announces "Test CustomerDefault". */}
                         {a.isDefault && (
-                          <span className="ml-2 font-sans text-[10.5px] font-normal uppercase tracking-label text-ink-faint">
-                            Default
-                          </span>
+                          <>
+                            {' '}
+                            <span className="ml-1 font-sans text-[10.5px] font-normal uppercase tracking-label text-ink-faint">
+                              Default
+                            </span>
+                          </>
                         )}
                       </span>
                       <span className="mt-1 block font-sans text-[13px] leading-relaxed text-ink-dim">
@@ -335,14 +347,16 @@ export default function CheckoutPage() {
                 <Lock size={17} className="mt-0.5 shrink-0 text-ink-dim" />
                 <div>
                   <p className="font-sans text-[13.5px] leading-relaxed text-ink">
-                    Your order is placed first and held unpaid while stock is reserved.
-                    Payment is collected separately — no card details are taken on this page.
+                    {quote.paymentsConfigured
+                      ? 'Your order is placed first and stock is reserved, then the Razorpay window opens to take payment. No card details are entered on this site.'
+                      : 'Your order is placed first and held unpaid while stock is reserved. Payment is collected separately — no card details are taken on this page.'}
                   </p>
-                  {/* Honest about the gap: no provider is integrated, so there is
+                  {/* Honest either way: when no provider is connected there is
                       no card form here and no simulated approval. */}
                   <p className="mt-2.5 font-sans text-[12.5px] text-ink-faint">
-                    A payment provider is not connected yet, so an order placed now stays
-                    in <span className="text-ink-dim">awaiting payment</span> until it is.
+                    {quote.paymentsConfigured
+                      ? 'Closing the payment window does not lose the order — you can pay from your order page at any time while the reservation lasts.'
+                      : 'A payment provider is not connected yet, so an order placed now stays in awaiting payment until it is.'}
                   </p>
                 </div>
               </div>

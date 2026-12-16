@@ -235,7 +235,7 @@ export default function PhoneAuthForm({
         )}
 
         <p className="mt-6 border-t border-line pt-5 text-[12px] leading-relaxed text-ink-muted">
-          Atlas &amp; Oak never asks for a password. We will only ever text you a code you
+          ATLASCO never asks for a password. We will only ever text you a code you
           requested — if one arrives unprompted, do not share it.
         </p>
       </div>

@@ -1,7 +1,9 @@
+import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { requireUser } from '@/core/security/guards';
 import { getOrderDetail, serializeOrderDetail } from '@/modules/orders/repository';
+import { isRazorpayConfigured } from '@/modules/payments/razorpay';
 import OrderDetailView from '@/components/account/OrderDetailView';
 
 export const metadata: Metadata = { title: 'Order' };
@@ -25,5 +27,16 @@ export default async function OrderDetailPage({
   const order = await getOrderDetail(orderNumber, principal.userId);
   if (!order) notFound();
 
-  return <OrderDetailView order={serializeOrderDetail(order)} />;
+  return (
+    // The view reads `?pay=1` with `useSearchParams`, which Next requires be
+    // wrapped even on a dynamic page.
+    <Suspense fallback={null}>
+      <OrderDetailView
+        order={serializeOrderDetail(order)}
+        // Decided on the server. The browser is told whether it can pay, and
+        // never which keys make that true.
+        paymentsConfigured={isRazorpayConfigured()}
+      />
+    </Suspense>
+  );
 }
