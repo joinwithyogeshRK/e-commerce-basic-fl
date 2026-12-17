@@ -23,7 +23,7 @@ export default function DiscoverCards({
 
   return (
     <section className="border-b border-line-soft bg-black py-16 lg:py-20">
-      <div className="shell">
+      <div className="shell reveal">
         <h2 className="section-title mb-10">{title}</h2>
 
         {/* Column count follows the data: two curated collections should fill

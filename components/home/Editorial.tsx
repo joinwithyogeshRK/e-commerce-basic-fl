@@ -14,7 +14,7 @@ import { ArrowRight } from 'lucide-react';
  */
 export default function Editorial() {
   return (
-    <section className="shell py-16 lg:py-28">
+    <section className="shell reveal py-16 lg:py-28">
       <div className="grid gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:items-center lg:gap-16">
         <div>
           <p className="eyebrow mb-4">The difference is in the details</p>

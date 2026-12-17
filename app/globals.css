@@ -255,16 +255,28 @@
   }
 }
 
-/* Grid reveal.
-   
-   Cards start slightly low and transparent and settle as they enter the
-   viewport. Driven by `animation-timeline: view()` where the browser supports
-   it, so there is no scroll listener and no JavaScript on the critical path.
-   
-   The `@supports` guard matters: without it, browsers that do not understand
-   view-timelines would apply the start state and never animate out of it,
-   leaving every card permanently invisible. Nothing moves unless the browser
-   can finish the job. */
+/* Scroll reveal.
+
+   Blocks start a little low and transparent and settle as they come into
+   view. Driven by `animation-timeline: view()`, so each element carries its
+   own timeline tied to its own position — no scroll listener, no observer,
+   and nothing on the critical path. Scroll-driven animations went Baseline
+   in October 2026 when Firefox 159 enabled them, so this is now the plain
+   way to do it rather than a progressive nicety.
+
+   Two guards, both load-bearing:
+
+   - `@supports` means a browser that does not understand view-timelines
+     never applies the start state. Without it those browsers would paint
+     `opacity: 0` and have no way to animate out of it, leaving the whole
+     page permanently blank. Nothing hides unless the browser can finish
+     the job.
+   - `prefers-reduced-motion` turns the lot off for anyone who asked.
+
+   Note what does *not* animate: anything already on screen at load is past
+   its entry range before the first paint, so it simply renders. That is the
+   difference between a considered entrance and a page that fades in at you
+   every time it opens. */
 @supports (animation-timeline: view()) {
   @media (prefers-reduced-motion: no-preference) {
     @keyframes card-rise {
@@ -278,13 +290,67 @@
       }
     }
 
-    .reveal-grid > * {
+    /* Full-bleed media fades without moving.
+    
+       It cannot rise and it cannot scale. A `fill` image sits inside an
+       `overflow-hidden` box, and that box is then the scrollport its own
+       view timeline is measured against — the image covers it completely,
+       so the timeline reads as finished before the band is anywhere near
+       the screen and the animation never plays. Animating the container
+       instead trades that for two new faults: a scale pushes a 100vw band
+       past the viewport and raises a horizontal scrollbar, and a translate
+       opens a sliver of bare section underneath it.
+    
+       Opacity has neither problem, so media fades and stays put. */
+    @keyframes media-settle {
+      from {
+        opacity: 0;
+      }
+      to {
+        opacity: 1;
+      }
+    }
+
+    .reveal-grid > *,
+    .reveal {
       animation: card-rise linear both;
       animation-timeline: view();
-      /* Finishes well before the card reaches the middle of the screen —
+      /* Finishes well before the element reaches the middle of the screen —
          a reveal still running when you are reading the price is a
          distraction, not an entrance. */
       animation-range: entry 0% cover 22%;
+    }
+
+    /* Sections are taller than cards, so they start fractionally later and
+       settle sooner; the same range on a full-width band leaves it moving
+       for most of its travel up the screen. */
+    .reveal {
+      animation-range: entry 5% cover 18%;
+    }
+
+    .reveal-media {
+      animation: media-settle linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 25%;
+    }
+
+    /* Applied to the band, not the picture inside it — see above. */
+    .reveal-media img {
+      animation: none;
+    }
+
+    /* A row of cards all enters at the same moment, so without this they
+       pop as one slab. Each column is held back slightly, which reads as
+       the row being dealt left to right. Vertical stacks need no help —
+       each already has its own timeline and arrives in its own time. */
+    .reveal-grid > *:nth-child(4n + 2) {
+      animation-range: entry 0% cover 27%;
+    }
+    .reveal-grid > *:nth-child(4n + 3) {
+      animation-range: entry 0% cover 32%;
+    }
+    .reveal-grid > *:nth-child(4n + 4) {
+      animation-range: entry 0% cover 37%;
     }
   }
 }

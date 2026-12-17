@@ -27,7 +27,7 @@ export default function CategoryBand({ cards }: { cards: BandCard[] }) {
 
   return (
     <section className="border-b border-line-soft bg-black py-16 lg:py-20">
-      <div className="shell">
+      <div className="shell reveal">
         <div className="grid gap-10 lg:grid-cols-[1fr_auto] lg:items-end lg:gap-16">
           <div>
             <p className="eyebrow-red mb-4 flex items-center gap-2">

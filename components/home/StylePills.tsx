@@ -17,7 +17,7 @@ export default function StylePills({
 
   return (
     <section className="border-t border-line bg-black py-16 lg:py-24">
-      <div className="shell text-center">
+      <div className="shell reveal text-center">
         <h2 className="font-display text-d-sm font-bold uppercase text-ink-bright sm:text-d-lg">
           Find your fit
         </h2>

@@ -25,7 +25,7 @@ export default function PromoBanner({
 }) {
   return (
     <section className="border-b border-line-soft bg-black">
-      <div className="shell flex flex-wrap items-center justify-between gap-5 py-7">
+      <div className="shell reveal flex flex-wrap items-center justify-between gap-5 py-7">
         <p className="font-sans text-[14px] text-ink-dim">{note}</p>
         <Link href={href} className="btn-primary">
           {cta}
@@ -33,7 +33,7 @@ export default function PromoBanner({
         </Link>
       </div>
 
-      <div className="relative h-[320px] w-full overflow-hidden sm:h-[420px] lg:h-[520px]">
+      <div className="reveal-media relative h-[320px] w-full overflow-hidden sm:h-[420px] lg:h-[520px]">
         <Image
           src={image}
           alt={alt}

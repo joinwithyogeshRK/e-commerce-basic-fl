@@ -22,7 +22,7 @@ export default async function ReviewsBand({ title }: { title: string }) {
 
   return (
     <section className="border-b border-line-soft bg-black py-16 lg:py-20">
-      <div className="shell">
+      <div className="shell reveal">
         <h2 className="section-title">{title}</h2>
 
         <div className="mt-5 flex flex-col items-center gap-2">

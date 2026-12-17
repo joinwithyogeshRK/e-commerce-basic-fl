@@ -14,7 +14,7 @@ export default function FeedBand({ title }: { title: string }) {
   // nothing to guard at runtime.
   return (
     <section className="border-b border-line-soft bg-black py-16 lg:py-20">
-      <div className="shell">
+      <div className="shell reveal">
         <h2 className="section-title mb-10">{title}</h2>
       </div>
 

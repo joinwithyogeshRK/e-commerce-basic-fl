@@ -30,12 +30,12 @@ export default function ProductSection({
     <section className="shell py-16 lg:py-24">
       {/* Centred, like the reference — these bands read as chapter titles,
           not as left-aligned list headers. */}
-      <div className="mb-10 text-center">
+      <div className="reveal mb-10 text-center">
         {eyebrow && <p className="eyebrow mb-2.5">{eyebrow}</p>}
         <h2 className="section-title">{title}</h2>
       </div>
 
-      <div className="grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-5 xl:grid-cols-5">
+      <div className="reveal-grid grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-5 xl:grid-cols-5">
         {products.map((p, i) => (
           <ProductCard key={p.id} product={p} priority={priority && i < 5} />
         ))}
