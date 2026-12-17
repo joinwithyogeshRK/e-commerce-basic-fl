@@ -49,7 +49,7 @@ export default function Spotlight({
             that a mount-time check would let through.
           */}
           <video
-            className="absolute inset-0 h-full w-full object-cover object-center opacity-70 motion-reduce:hidden"
+            className="absolute inset-0 h-full w-full object-cover object-center opacity-90 motion-reduce:hidden"
             poster={video.poster}
             autoPlay
             loop
@@ -70,7 +70,7 @@ export default function Spotlight({
             alt={alt}
             fill
             sizes="100vw"
-            className="hidden object-cover object-center opacity-70 motion-reduce:block"
+            className="hidden object-cover object-center opacity-90 motion-reduce:block"
           />
         </>
       ) : (
