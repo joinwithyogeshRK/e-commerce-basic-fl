@@ -113,8 +113,8 @@ export default async function HomePage() {
         note="Short runs, cut and finished properly. When a colour is gone, it is gone."
         cta="See what is new"
         href="/shop?sort=newest"
-        image="/brand/banner-wide.jpg"
-        alt="Training floor at low light"
+        image="/brand/training-floor.jpg"
+        alt="Six people on a weights floor, all wearing pieces from the range"
       />
 
       <ProductSection
