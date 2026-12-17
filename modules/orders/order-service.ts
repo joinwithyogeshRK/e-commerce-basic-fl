@@ -1,10 +1,11 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { getDb } from '@/core/db/client';
 import { withTransaction } from '@/core/db/transaction';
+import { redeemCoupon, validateCoupon } from '@/modules/promotions/coupon-service';
 import { AppError } from '@/core/errors/app-error';
 import { orderNumber } from '@/core/ids';
 import { log } from '@/core/observability/context';
-import { toNumericString, zero, type Minor } from '@/core/money';
+import { add, toNumericString, zero, type Minor } from '@/core/money';
 import { carts } from '@/modules/cart/schema';
 import { orders, orderItems, orderStatusHistory } from './schema';
 import {
@@ -59,6 +60,13 @@ export type PlaceOrderInput = {
    * this, so a client cannot name its own delivery charge.
    */
   pricedPolicy?: CheckoutPolicy;
+  /**
+   * A discount code as the customer typed it.
+   *
+   * Only ever a code. The amount it is worth is decided server-side from the
+   * coupon row, so this field cannot be used to name a price.
+   */
+  couponCode?: string;
   /** Must belong to `userId`; verified here, not trusted from the client. */
   addressId: string;
   email?: string | null;
@@ -205,7 +213,43 @@ export async function placeOrder(input: PlaceOrderInput, tx: Tx): Promise<Placed
   // under any path, because what it would persist is a `grand_total` summed
   // across currencies under a label taken from whichever line sorted first.
   const orderCurrency = assertOneCurrency(lines);
-  const totals = computeTotals(lines, policy);
+
+  /* ---------- 5b. the discount code, re-checked and claimed ---------- */
+  // Re-validated here rather than trusted from the quote: the bag may have
+  // changed since, the code may have been exhausted by someone else, and the
+  // request carries only a code — never an amount. A client that could name
+  // its own discount would be choosing what to pay.
+  const subtotalNow = add(...lines.map((l) => l.lineSubtotal));
+  const coupon = input.couponCode
+    ? await validateCoupon(
+        {
+          code: input.couponCode,
+          userId: input.userId,
+          subtotal: subtotalNow,
+          currency: orderCurrency ?? lines[0].currency,
+        },
+        tx
+      )
+    : null;
+
+  if (coupon && !coupon.accepted) {
+    // Refusing beats quietly charging full price: the customer saw a reduced
+    // total and clicked a button that said that number.
+    throw AppError.validation(coupon.message);
+  }
+
+  const totals = computeTotals(
+    lines,
+    policy,
+    coupon?.accepted ? { discount: coupon.discount, freeShipping: coupon.freeShipping } : undefined
+  );
+
+  // Claimed inside this transaction, so an order that rolls back does not
+  // consume a use — and a conditional UPDATE means two customers racing for
+  // the last use of a limited code cannot both win.
+  if (coupon?.accepted) {
+    await redeemCoupon({ couponId: coupon.coupon.id, code: coupon.code }, tx);
+  }
 
   /* ---------- 6. persist ---------- */
   const number = orderNumber();
@@ -224,6 +268,7 @@ export async function placeOrder(input: PlaceOrderInput, tx: Tx): Promise<Placed
       shippingTotal: totals.shippingTotal,
       taxTotal: totals.taxTotal,
       grandTotal: totals.grandTotal,
+      couponCode: coupon?.accepted ? coupon.code : null,
       shippingAddress,
       reservationGroupId: reservation.value.reservationGroupId,
       reservationExpiresAt: reservation.value.expiresAt,

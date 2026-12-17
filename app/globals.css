@@ -226,3 +226,28 @@
     color: transparent;
   }
 }
+
+/* A slow sheen across the promo bar. Decorative only — stilled when the
+   visitor has asked for reduced motion. */
+@keyframes promo-sheen {
+  0%   { transform: translateX(-120%); }
+  100% { transform: translateX(220%); }
+}
+
+.promo-sheen {
+  background: linear-gradient(
+    100deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.22) 50%,
+    transparent 80%
+  );
+  width: 45%;
+  animation: promo-sheen 6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .promo-sheen {
+    animation: none;
+    opacity: 0;
+  }
+}

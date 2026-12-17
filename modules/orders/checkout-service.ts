@@ -21,6 +21,7 @@ import { withTransaction } from '@/core/db/transaction';
 import { withTransactionalIdempotency } from '@/core/http/idempotency';
 import { deriveOperationKey } from '@/modules/cart/idempotency';
 import { priceDelivery } from './delivery-pricing';
+import { validateCoupon } from '@/modules/promotions/coupon-service';
 import { placeOrder, type PlacedOrder } from './order-service';
 import {
   getCheckoutPolicy,
@@ -106,6 +107,22 @@ export type CheckoutQuote = {
   delivery:
     | { priced: true; courierName: string | null; estimatedDays: string | null }
     | { priced: false; message: string };
+  /**
+   * The discount code the customer typed, and what happened to it.
+   *
+   * `null` when they typed none. A refusal is carried here rather than
+   * thrown, because a bad code must not take the whole quote down with it.
+   */
+  coupon:
+    | null
+    | {
+        applied: true;
+        code: string;
+        description: string | null;
+        discount: Minor;
+        freeShipping: boolean;
+      }
+    | { applied: false; reason: string; message: string };
   /** True only when there are lines, no issues, a priced policy and a priced delivery. */
   placeable: boolean;
 };
@@ -325,15 +342,31 @@ export function assertOneCurrency(lines: readonly { currency: string }[]): strin
  * Throws if the policy is unconfigured rather than substituting a zero,
  * because a zero the business never agreed to is still a made-up number.
  */
-export function computeTotals(lines: CheckoutLine[], policy: CheckoutPolicy): OrderTotals {
+export function computeTotals(
+  lines: CheckoutLine[],
+  policy: CheckoutPolicy,
+  /**
+   * An already-validated coupon.
+   *
+   * Passed in rather than looked up, for the same reason the courier rate is:
+   * this function is pure and synchronous, and the decision about whether a
+   * code applies belongs to `coupon-service`, which can see the customer and
+   * their history. Nothing here can conjure a discount — if no coupon is
+   * supplied the customer pays full price.
+   */
+  applied?: { discount: Minor; freeShipping: boolean }
+): OrderTotals {
   requireConfiguredCheckout(policy);
   assertOneCurrency(lines);
 
   const subtotal = lines.length > 0 ? add(...lines.map((l) => l.lineSubtotal)) : zero;
 
-  // Promotions are a later phase; there is no discount engine to consult, and
-  // inventing one would be inventing money.
-  const discountTotal = zero;
+  // Never more than the goods are worth. `discountFor` already clamps this,
+  // and it is clamped again here because the two could drift and an order
+  // with a negative subtotal is a refund nobody authorised.
+  const goodsDiscount = applied
+    ? (Math.min(Number(applied.discount), Number(subtotal)) as Minor)
+    : zero;
 
   // `courier` means "a real courier quotes this" and must have been resolved
   // to an amount by now. Falling through to zero here would charge nothing
@@ -345,10 +378,19 @@ export function computeTotals(lines: CheckoutLine[], policy: CheckoutPolicy): Or
     );
   }
 
-  const shippingTotal =
+  const quotedShipping =
     policy.shipping.mode === 'flat' ? policy.shipping.amount : zero;
 
-  const taxable = subtract(subtotal, discountTotal);
+  // A free-delivery code pays the carriage rather than discounting the goods,
+  // so it must not reduce the taxable value of what is being sold.
+  const shippingTotal = applied?.freeShipping ? zero : quotedShipping;
+  const shippingDiscount = applied?.freeShipping ? quotedShipping : zero;
+
+  // One figure on the invoice covers both kinds, because a customer reads
+  // "you saved X", not "X off goods and Y off carriage".
+  const discountTotal = add(goodsDiscount, shippingDiscount);
+
+  const taxable = subtract(subtotal, goodsDiscount);
   let taxTotal: Minor = zero;
 
   if (policy.tax.mode === 'exclusive') {
@@ -379,7 +421,7 @@ export function computeTotals(lines: CheckoutLine[], policy: CheckoutPolicy): Or
  */
 export async function quoteCheckout(
   userId: string,
-  options: { addressId?: string } = {},
+  options: { addressId?: string; couponCode?: string } = {},
   exec: Executor = getDb()
 ): Promise<CheckoutQuote> {
   const db = exec as ReturnType<typeof getDb>;
@@ -419,9 +461,31 @@ export async function quoteCheckout(
   );
   const pricedPolicy = delivery.priced ? delivery.policy : policy;
 
+  // Validated against this bag's subtotal, read-only. A refused code is a
+  // message, not an error — the customer keeps their bag and their quote.
+  const bagSubtotal =
+    currencyAgreed && lines.length > 0 ? add(...lines.map((l) => l.lineSubtotal)) : zero;
+  const coupon = options.couponCode
+    ? await validateCoupon(
+        {
+          code: options.couponCode,
+          userId,
+          subtotal: bagSubtotal,
+          currency: lines[0]?.currency ?? cart.currency,
+        },
+        db
+      )
+    : null;
+
   const totals =
     policy.configured && currencyAgreed && delivery.priced
-      ? computeTotals(lines, pricedPolicy)
+      ? computeTotals(
+          lines,
+          pricedPolicy,
+          coupon?.accepted
+            ? { discount: coupon.discount, freeShipping: coupon.freeShipping }
+            : undefined
+        )
       : {
           subtotal:
             currencyAgreed && lines.length > 0 ? add(...lines.map((l) => l.lineSubtotal)) : zero,
@@ -450,6 +514,18 @@ export async function quoteCheckout(
       delivery.priced &&
       lines.length > 0 &&
       blocking.length === 0,
+    coupon:
+      coupon === null
+        ? null
+        : coupon.accepted
+          ? {
+              applied: true as const,
+              code: coupon.code,
+              description: coupon.description,
+              discount: coupon.discount,
+              freeShipping: coupon.freeShipping,
+            }
+          : { applied: false as const, reason: coupon.reason, message: coupon.message },
     delivery: delivery.priced
       ? {
           priced: true as const,
@@ -493,6 +569,18 @@ export function serializeQuote(quote: CheckoutQuote) {
         // unconfigured total as zero if there is no number to render.
         null,
     checkoutConfigured: quote.policy.configured,
+    coupon:
+      quote.coupon === null
+        ? null
+        : quote.coupon.applied
+          ? {
+              applied: true,
+              code: quote.coupon.code,
+              description: quote.coupon.description,
+              discount: toNumericString(quote.coupon.discount),
+              freeShipping: quote.coupon.freeShipping,
+            }
+          : { applied: false, reason: quote.coupon.reason, message: quote.coupon.message },
     /** Null when delivery priced fine; a reason when it did not. */
     deliveryUnavailable: quote.delivery.priced ? null : quote.delivery.message,
     courierName: quote.delivery.priced ? quote.delivery.courierName : null,
@@ -535,6 +623,7 @@ export async function checkout(
     email?: string | null;
     phone?: string | null;
     acknowledgedPrices?: Record<string, number>;
+    couponCode?: string;
   },
   operationKey: string
 ): Promise<{ order: PlacedOrder; replayed: boolean }> {
@@ -575,6 +664,10 @@ export async function checkout(
           payload: {
             addressId: input.addressId,
             acknowledgedPrices: input.acknowledgedPrices ?? null,
+            // Part of the key's payload so that retrying the same operation
+            // with a different code is treated as a different request rather
+            // than replaying the first order's total back at the customer.
+            couponCode: input.couponCode ?? null,
           },
         },
         tx,

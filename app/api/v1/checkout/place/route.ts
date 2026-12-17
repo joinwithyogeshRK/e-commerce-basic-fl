@@ -24,6 +24,11 @@ const bodySchema = z.object({
   /** Overrides the address phone for this order only. */
   phone: z.string().trim().max(32).nullish(),
   acknowledgedPrices: z.record(z.uuid(), z.int()).optional(),
+  /**
+   * A discount code as typed. Only ever a code — what it is worth is decided
+   * from the coupon row, so this cannot be used to name a price.
+   */
+  couponCode: z.string().trim().min(1).max(64).optional(),
   operationKey: operationKeySchema,
 });
 
@@ -46,6 +51,7 @@ export const POST = route<Body>(
         email: body.email,
         phone: body.phone,
         acknowledgedPrices: body.acknowledgedPrices,
+        couponCode: body.couponCode,
       },
       body.operationKey
     );

@@ -29,6 +29,19 @@ const TABLES = [
   'order_status_history',
   'order_items',
   'payment_attempts',
+  // Shipment, return and review rows all hang off an order and were leaking
+  // between tests. `coupons` has no parent at all, so a fixed code inserted
+  // by one test survived into every later run and collided with the unique
+  // index on upper(code) — a test that passed alone and failed in the suite.
+  'shipment_events',
+  'shipment_dispatches',
+  'shipment_items',
+  'shipments',
+  'return_items',
+  'returns',
+  'review_images',
+  'reviews',
+  'coupons',
   'orders',
   'cart_items',
   'carts',

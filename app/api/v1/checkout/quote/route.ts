@@ -5,7 +5,10 @@ import { quoteCheckout, serializeQuote } from '@/modules/orders/checkout-service
 
 export const runtime = 'nodejs';
 
-const querySchema = z.object({ addressId: z.uuid().optional() });
+const querySchema = z.object({
+  addressId: z.uuid().optional(),
+  couponCode: z.string().trim().min(1).max(64).optional(),
+});
 type Query = z.infer<typeof querySchema>;
 
 /**
@@ -25,5 +28,10 @@ export const GET = route<undefined, Query>(
     schemas: { query: querySchema },
   },
   async ({ query, principal }) =>
-    serializeQuote(await quoteCheckout(principal!.userId, { addressId: query.addressId }))
+    serializeQuote(
+      await quoteCheckout(principal!.userId, {
+        addressId: query.addressId,
+        couponCode: query.couponCode,
+      })
+    )
 );
