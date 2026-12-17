@@ -104,6 +104,17 @@ export default async function AdminSettingsPage() {
           variable: 'RAZORPAY_WEBHOOK_SECRET',
           note: 'Point Razorpay at /api/v1/webhooks/razorpay and subscribe to payment.captured and payment.failed.',
         },
+        {
+          label: 'Payment methods',
+          value: 'Enabled in the Razorpay Dashboard',
+          state: 'neutral',
+          note:
+            'Keys alone do not turn methods on. In Dashboard → Account & Settings → ' +
+            'Payment Methods, switch on UPI, Cards, Netbanking and Wallets. Checkout ' +
+            'already asks for UPI QR, UPI app intent (Google Pay, PhonePe, Paytm) and ' +
+            'typed UPI IDs, and puts UPI above cards — but it can only show what the ' +
+            'account has enabled.',
+        },
       ],
       missing: razorpay.configured
         ? []

@@ -168,6 +168,45 @@ export default function PayNowButton({
         email: prefill?.email ?? undefined,
       },
       theme: { color: '#E10600' },
+      // Which methods appear, and in what order.
+      //
+      // Razorpay shows whatever the *account* has enabled; this only decides
+      // the running order and which UPI flows are offered. So this block
+      // cannot turn on a method the dashboard has switched off — see
+      // /admin/settings for the list that has to be enabled there.
+      //
+      // UPI leads because the store prices in rupees and UPI is how most
+      // Indian customers pay. All three flows are offered rather than just
+      // the default collect request: `qr` puts a scannable code on desktop,
+      // `intent` hands off to a payment app on a phone, and `collect` takes
+      // a UPI ID typed by hand. Listing the apps surfaces Google Pay,
+      // PhonePe and Paytm as buttons instead of burying them behind "other".
+      config: {
+        display: {
+          blocks: {
+            upi: {
+              name: 'Pay by UPI',
+              instruments: [
+                { method: 'upi', flows: ['qr', 'intent', 'collect'],
+                  apps: ['google_pay', 'phonepe', 'paytm'] },
+              ],
+            },
+            cards: {
+              name: 'Cards',
+              instruments: [{ method: 'card' }],
+            },
+          },
+          // Our two blocks first, then Razorpay's defaults — which is what
+          // carries netbanking, wallets, EMI and pay-later without us having
+          // to name every bank and provider and keep that list current.
+          sequence: ['block.upi', 'block.cards'],
+          preferences: { show_default_blocks: true },
+        },
+      },
+      // A declined card or a UPI request that timed out is usually fixable by
+      // trying another method, so let them retry inside the same window
+      // rather than dropping them back to a placed-but-unpaid order.
+      retry: { enabled: true, max_count: 3 },
       modal: {
         ondismiss: () => {
           // Closing the window is not a failure — the order is still placed
