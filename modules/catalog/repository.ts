@@ -54,6 +54,10 @@ export type ProductCard = {
   onSale: boolean;
   primaryImageUrl: string | null;
   primaryImageAlt: string | null;
+  /** The next photograph, revealed on hover. Null when there is only one. */
+  secondaryImageUrl: string | null;
+  /** Distinct colour hexes across active variants, for the swatch dots. */
+  swatchHexes: string[];
   createdAt: Date;
 };
 
@@ -82,6 +86,37 @@ const primaryImage = sql<string | null>`(
   where i.product_id = ${products}.id
   order by i.is_primary desc, i.position asc, i.id asc
   limit 1
+)`;
+
+/**
+ * The next image after the primary one, for the hover swap.
+ *
+ * Same lateral-subquery shape, offset by one. Null for a product with a
+ * single photograph, and the card then simply does not swap — a hover that
+ * flickers to nothing is worse than one that does nothing.
+ */
+const secondaryImage = sql<string | null>`(
+  select i.url from ${productImages} i
+  where i.product_id = ${products}.id
+  order by i.is_primary desc, i.position asc, i.id asc
+  offset 1 limit 1
+)`;
+
+/**
+ * The colours this product comes in, as hex, in variant order.
+ *
+ * Read from the variant options rather than a separate table because that is
+ * where colour already lives. Distinct, because a colour repeats once per
+ * size and a card showing five identical black dots tells the shopper
+ * nothing.
+ */
+const swatchHexes = sql<string[] | null>`(
+  select array_agg(distinct v.options->>'colorHex')
+  from ${productVariants} v
+  where v.product_id = ${products}.id
+    and v.is_active = true
+    and v.deleted_at is null
+    and v.options->>'colorHex' is not null
 )`;
 
 const primaryImageAlt = sql<string | null>`(
@@ -117,6 +152,8 @@ function toCard(row: Record<string, unknown>): ProductCard {
     onSale: Boolean(row.onSale),
     primaryImageUrl: (row.primaryImageUrl as string | null) ?? null,
     primaryImageAlt: (row.primaryImageAlt as string | null) ?? null,
+    secondaryImageUrl: (row.secondaryImageUrl as string | null) ?? null,
+    swatchHexes: ((row.swatchHexes as string[] | null) ?? []).filter(Boolean),
     createdAt: row.createdAt as Date,
   };
 }
@@ -423,6 +460,8 @@ export async function listProducts(
     .select({
       ...cardColumns,
       primaryImageUrl: primaryImage,
+      secondaryImageUrl: secondaryImage,
+      swatchHexes,
       primaryImageAlt: primaryImageAlt,
       compareAtPrice: cardCompareAt,
     })
@@ -584,6 +623,8 @@ export async function listRelatedProducts(
     .select({
       ...cardColumns,
       primaryImageUrl: primaryImage,
+      secondaryImageUrl: secondaryImage,
+      swatchHexes,
       primaryImageAlt: primaryImageAlt,
       compareAtPrice: cardCompareAt,
     })

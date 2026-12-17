@@ -109,6 +109,10 @@ async function fuzzySearch(
     currency: r.currency as string,
     onSale: Boolean(r.onSale),
     primaryImageUrl: (r.primaryImageUrl as string | null) ?? null,
+    // Search ranks rows by relevance and does not carry the extra imagery;
+    // the card falls back to a single still rather than half-swapping.
+    secondaryImageUrl: null,
+    swatchHexes: [],
     primaryImageAlt: (r.primaryImageAlt as string | null) ?? null,
     createdAt: new Date(r.createdAt as string),
   }));

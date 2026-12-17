@@ -246,7 +246,7 @@ export default function ShopView({
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:gap-x-5 xl:grid-cols-4">
+              <div className="reveal-grid grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:gap-x-5 xl:grid-cols-4">
                 {products.map((p, i) => (
                   <ProductCard key={p.id} product={p} priority={i < 4} />
                 ))}

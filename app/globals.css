@@ -194,7 +194,10 @@
   }
 
   .card-price {
-    @apply font-sans text-[14px] font-bold text-ink;
+    /* Brighter and slightly larger than the title, which stays at reading
+       weight. Both were 14px/ink and the eye had nothing to land on — in a
+       grid of two dozen cards the price is what people scan for. */
+    @apply font-display text-[15px] font-bold tabular-nums text-ink-bright;
   }
 
   .label {
@@ -249,5 +252,39 @@
   .promo-sheen {
     animation: none;
     opacity: 0;
+  }
+}
+
+/* Grid reveal.
+   
+   Cards start slightly low and transparent and settle as they enter the
+   viewport. Driven by `animation-timeline: view()` where the browser supports
+   it, so there is no scroll listener and no JavaScript on the critical path.
+   
+   The `@supports` guard matters: without it, browsers that do not understand
+   view-timelines would apply the start state and never animate out of it,
+   leaving every card permanently invisible. Nothing moves unless the browser
+   can finish the job. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes card-rise {
+      from {
+        opacity: 0;
+        transform: translateY(18px);
+      }
+      to {
+        opacity: 1;
+        transform: none;
+      }
+    }
+
+    .reveal-grid > * {
+      animation: card-rise linear both;
+      animation-timeline: view();
+      /* Finishes well before the card reaches the middle of the screen —
+         a reveal still running when you are reading the price is a
+         distraction, not an entrance. */
+      animation-range: entry 0% cover 22%;
+    }
   }
 }

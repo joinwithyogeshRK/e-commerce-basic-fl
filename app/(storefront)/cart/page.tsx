@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 import { money } from '@/lib/format';
 import { useCart } from '@/components/cart/CartProvider';
+import EmptyBagSuggestions from '@/components/cart/EmptyBagSuggestions';
 
 export default function CartPage() {
   const { cart, loading, failedToLoad, busy, setQuantity, remove, refresh } = useCart();
@@ -46,7 +47,7 @@ export default function CartPage() {
 
   if (cart.lines.length === 0) {
     return (
-      <div className="shell flex min-h-[60vh] flex-col items-center justify-center gap-6 py-20 text-center">
+      <div className="shell flex flex-col items-center gap-6 py-20 text-center">
         <ShoppingBag size={40} strokeWidth={1.25} className="text-ink-faint" />
         <h1 className="font-display text-d-sm font-bold uppercase text-ink-bright">
           Your bag is empty
@@ -57,6 +58,12 @@ export default function CartPage() {
         <Link href="/shop" className="btn-primary">
           Start shopping
         </Link>
+
+        {/* Something to look at, rather than a screen of black. Renders
+            nothing if the catalogue cannot be reached. */}
+        <div className="mt-8 w-full max-w-5xl">
+          <EmptyBagSuggestions />
+        </div>
       </div>
     );
   }

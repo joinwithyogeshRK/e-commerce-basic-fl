@@ -25,6 +25,10 @@ export type ProductCardData = {
   onSale: boolean;
   primaryImageUrl: string | null;
   primaryImageAlt: string | null;
+  /** Revealed on hover. Null when the product has a single photograph. */
+  secondaryImageUrl?: string | null;
+  /** Distinct colours, as hex. Empty for a product that comes one way. */
+  swatchHexes?: string[];
   rating?: { average: number; count: number } | null;
 };
 
@@ -100,14 +104,32 @@ export default function ProductCard({
         <Link href={`/product/${product.slug}`} className="block" tabIndex={-1} aria-hidden>
           <div className="ratio-product relative">
             {product.primaryImageUrl ? (
-              <Image
-                src={product.primaryImageUrl}
-                alt={product.primaryImageAlt || product.title}
-                fill
-                priority={priority}
-                sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                className="object-cover transition-transform duration-700 ease-silk group-hover:scale-[1.04]"
-              />
+              <>
+                <Image
+                  src={product.primaryImageUrl}
+                  alt={product.primaryImageAlt || product.title}
+                  fill
+                  priority={priority}
+                  sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+                  className={`object-cover transition-all duration-700 ease-silk group-hover:scale-[1.04] ${
+                    product.secondaryImageUrl ? 'group-hover:opacity-0' : ''
+                  }`}
+                />
+                {/* The second photograph, cross-faded in underneath. Loaded
+                    lazily and decorative — the first image already carries
+                    the alt text, so announcing it twice adds nothing. */}
+                {product.secondaryImageUrl && (
+                  <Image
+                    src={product.secondaryImageUrl}
+                    alt=""
+                    aria-hidden
+                    fill
+                    loading="lazy"
+                    sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+                    className="object-cover opacity-0 transition-all duration-700 ease-silk group-hover:scale-[1.04] group-hover:opacity-100"
+                  />
+                )}
+              </>
             ) : (
               <div className="flex h-full items-center justify-center">
                 <span className="font-display text-[13px] uppercase tracking-label text-ink-faint">
@@ -200,6 +222,26 @@ export default function ProductCard({
             </span>
           )}
         </div>
+
+        {/* The colours it comes in. Shown only when there is a choice to
+            make — a single dot beside a product that comes one way is
+            decoration pretending to be information. */}
+        {(product.swatchHexes?.length ?? 0) > 1 && (
+          <ul className="mt-2.5 flex items-center gap-1.5" aria-label="Available colours">
+            {product.swatchHexes!.slice(0, 5).map((hex) => (
+              <li
+                key={hex}
+                className="h-2.5 w-2.5 rounded-full border border-line-bright"
+                style={{ backgroundColor: hex }}
+              />
+            ))}
+            {product.swatchHexes!.length > 5 && (
+              <li className="font-sans text-[11px] text-ink-faint">
+                +{product.swatchHexes!.length - 5}
+              </li>
+            )}
+          </ul>
+        )}
 
         {/* Ratings render only when the catalogue actually has them. With the
             reviews module unbuilt the API returns null, and this stays empty
