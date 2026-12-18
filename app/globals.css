@@ -282,7 +282,7 @@
     @keyframes card-rise {
       from {
         opacity: 0;
-        transform: translateY(18px);
+        transform: translateY(28px);
       }
       to {
         opacity: 1;
@@ -315,23 +315,30 @@
     .reveal {
       animation: card-rise linear both;
       animation-timeline: view();
-      /* Finishes well before the element reaches the middle of the screen —
-         a reveal still running when you are reading the price is a
-         distraction, not an entrance. */
-      animation-range: entry 0% cover 22%;
+      /* Measured against `entry`, not `cover`.
+      
+         `cover` spans the entire time any part of the element is on screen —
+         viewport height plus element height. A modest percentage of that is
+         used up while the element is still scraping the bottom edge, so an
+         earlier version ending at `cover 22%` ran from y=901 to y=633 on a
+         900px viewport and was at full opacity before the block reached
+         anywhere anyone looks. It animated; nobody saw it.
+      
+         `entry` instead spans exactly the element's own height: 0% is its top
+         touching the bottom of the screen, 100% is its bottom clearing that
+         same edge. So the reveal now runs for the whole time the block is
+         rising into view and finishes as it settles in the lower middle. */
+      animation-range: entry 0% entry 90%;
     }
 
-    /* Sections are taller than cards, so they start fractionally later and
-       settle sooner; the same range on a full-width band leaves it moving
-       for most of its travel up the screen. */
     .reveal {
-      animation-range: entry 5% cover 18%;
+      animation-range: entry 5% entry 95%;
     }
 
     .reveal-media {
       animation: media-settle linear both;
       animation-timeline: view();
-      animation-range: entry 0% cover 25%;
+      animation-range: entry 0% entry 90%;
     }
 
     /* Applied to the band, not the picture inside it — see above. */
@@ -340,17 +347,22 @@
     }
 
     /* A row of cards all enters at the same moment, so without this they
-       pop as one slab. Each column is held back slightly, which reads as
-       the row being dealt left to right. Vertical stacks need no help —
-       each already has its own timeline and arrives in its own time. */
-    .reveal-grid > *:nth-child(4n + 2) {
-      animation-range: entry 0% cover 27%;
+       pop as one slab. Each is held back slightly, which breaks the row up
+       as it arrives. Vertical stacks need no help — each already has its
+       own timeline and arrives in its own time.
+    
+       The cycle is three, which matches no grid here on purpose. These
+       grids are two, three, four and five columns at different breakpoints,
+       so any cycle that lines up with one will reset mid-row on another —
+       a four-cycle put a fully opaque card next to one at 0.80 in the
+       five-column homepage row, which reads as a bug rather than a
+       cascade. A short cycle with a small spread instead gives gentle
+       variation at every column count and never lands a hard step. */
+    .reveal-grid > *:nth-child(3n + 2) {
+      animation-range: entry 6% entry 96%;
     }
-    .reveal-grid > *:nth-child(4n + 3) {
-      animation-range: entry 0% cover 32%;
-    }
-    .reveal-grid > *:nth-child(4n + 4) {
-      animation-range: entry 0% cover 37%;
+    .reveal-grid > *:nth-child(3n + 3) {
+      animation-range: entry 12% entry 102%;
     }
   }
 }
