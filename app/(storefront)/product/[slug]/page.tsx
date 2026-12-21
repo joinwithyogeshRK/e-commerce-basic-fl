@@ -4,6 +4,8 @@ import { getProductBySlug, listRelatedProducts } from '@/modules/catalog/reposit
 import { toSelectableVariants } from '@/modules/catalog/variant-options';
 import ProductDetail from '@/components/product/ProductDetail';
 import ProductSection from '@/components/home/ProductSection';
+import Editorial from '@/components/home/Editorial';
+import ProductReviews from '@/components/product/ProductReviews';
 import { site } from '@/lib/site';
 
 export const dynamic = 'force-dynamic';
@@ -107,9 +109,16 @@ export default async function ProductPage({ params }: { params: Promise<Params> 
         specifications={specifications}
       />
 
+      {/* The brand band. Reused rather than rewritten — it already refuses
+          the reference's "worn by 100,000+", which is a fact about their
+          business and not ours. */}
+      <Editorial />
+
       <div className="border-t border-line">
         <ProductSection eyebrow="Recommended" title="You may also like" products={related} />
       </div>
+
+      <ProductReviews productId={product.id} productTitle={product.title} />
     </>
   );
 }

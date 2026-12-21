@@ -99,6 +99,12 @@ export default function ProductDetail({
               title={product.title}
               variants={variants}
               onVariantChange={onVariantChange}
+              // Read from the product's own specifications rather than
+              // assumed — a piece with no stated fit gets a guide that
+              // admits as much.
+              fit={
+                specifications.find((s) => s.label.toLowerCase() === 'fit')?.value ?? null
+              }
             />
           </div>
 

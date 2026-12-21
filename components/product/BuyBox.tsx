@@ -16,6 +16,7 @@ import {
 import { discountPercent, money } from '@/lib/format';
 import { ApiError, api } from '@/lib/api';
 import { useCart } from '@/components/cart/CartProvider';
+import SizeHelp from '@/components/product/SizeHelp';
 import { useToast } from '@/lib/toast';
 import { features } from '@/lib/site';
 
@@ -36,11 +37,15 @@ export default function BuyBox({
   title,
   variants,
   onVariantChange,
+  fit,
 }: {
   productId: string;
   title: string;
   variants: SelectableVariant[];
   onVariantChange?: (variant: SelectableVariant | null) => void;
+  /** The product's stated fit, used by the size guide. Optional: not every
+   *  product declares one, and the guide says so rather than guessing. */
+  fit?: string | null;
 }) {
   const dimensions = useMemo(() => buildOptionDimensions(variants), [variants]);
   const optionless = useMemo(() => hasNoSelectableOptions(variants), [variants]);
@@ -54,6 +59,18 @@ export default function BuyBox({
   const variant = optionless
     ? (variants.find((v) => v.isActive) ?? null)
     : resolveVariant(variants, selection);
+
+  /**
+   * The size dimension, if this product has one.
+   *
+   * Found by key rather than by position: the option model here is generic —
+   * a watch varies by strap, a bottle by capacity — so nothing may assume
+   * dimension[0] is a size.
+   */
+  const sizeDimension = dimensions.find((d) => d.key.toLowerCase() === 'size');
+  const sizeKey = sizeDimension?.key ?? null;
+  const sizeValues = sizeDimension?.values.map((v) => v.value) ?? [];
+  const selectedSize = sizeKey ? (selection[sizeKey] ?? null) : null;
 
   const active = variants.filter((v) => v.isActive);
   const prices = active.map((v) => v.price);
@@ -206,6 +223,17 @@ export default function BuyBox({
           })}
         </div>
       )}
+
+      {/* Stock line, size guide and the height suggestion. Renders itself
+          away when the product has no size dimension, so an option-less
+          piece or one that varies only by colour is unaffected. */}
+      <SizeHelp
+        sizes={sizeValues}
+        selected={selectedSize}
+        onPick={(value) => choose(sizeKey!, value)}
+        fit={fit ?? null}
+        inStock={Boolean(variant?.isActive)}
+      />
 
       <div className="mt-9 flex gap-2.5">
         <button
