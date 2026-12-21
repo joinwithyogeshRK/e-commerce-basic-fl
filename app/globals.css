@@ -467,43 +467,45 @@
   }
 }
 
-/* The feed row: whichever tile is nearest the centre stands proud.
+/* The feed row: the tile at the centre holds there and grows.
 
-   `view(inline)` gives each tile a timeline built from its own position in
-   the horizontal scrollport, so the scale is a pure function of where the
-   tile is — not of a measurement taken in JavaScript each frame. The drift
-   only moves `scrollLeft`; this does the rest, which means dragging the row
-   by hand scales identically and the effect survives the loop being paused.
+   The scale is a transition on a class, not a scroll-driven animation. That
+   is the whole point of this version: the tile has to keep growing while the
+   row is standing still, and a `view()` timeline is a function of scroll
+   position — during the dwell, when nothing is scrolling, it would freeze at
+   whatever scale it had reached. A transition does not care whether anything
+   is moving.
 
-   `contain` is the normalising range: 0% when the tile is fully in view at
-   the leading edge, 100% at the trailing edge. 50% is dead centre, and that
-   is where the peak sits.
+   Scaling up from a base of 180px gives 270px at rest in the centre and
+   keeps the neighbours legible rather than squashing them into slivers.
 
-   Guarded like every other scroll-driven effect here — without `@supports` a
-   browser that cannot animate this would apply the start frame and leave
-   every tile permanently shrunken. */
-@supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    @keyframes feed-centre {
-      from {
-        transform: scale(0.84);
-        opacity: 0.55;
-      }
-      50% {
-        transform: scale(1);
-        opacity: 1;
-      }
-      to {
-        transform: scale(0.84);
-        opacity: 0.55;
-      }
-    }
+   `z-index` on the active tile matters because the grown tile overlaps its
+   neighbours; without it the next sibling paints on top and clips the thing
+   that is meant to be the subject. */
+.feed-tile {
+  transform: scale(1);
+  opacity: 0.45;
+  transition:
+    transform 700ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 700ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
 
-    .feed-tile {
-      animation: feed-centre linear both;
-      animation-timeline: view(inline);
-      animation-range: contain 0% contain 100%;
-    }
+.feed-tile[data-active='true'] {
+  transform: scale(1.5);
+  opacity: 1;
+  z-index: 2;
+}
+
+/* The row still scrolls smoothly when the component asks it to, but a reader
+   who prefers less motion gets an ordinary scroller and tiles that do not
+   resize under them. */
+@media (prefers-reduced-motion: reduce) {
+  .feed-tile,
+  .feed-tile[data-active='true'] {
+    transform: none;
+    opacity: 1;
+    transition: none;
   }
 }
 
