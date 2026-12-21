@@ -30,12 +30,37 @@ export const dynamic = 'force-dynamic';
  * lives here rather than being written into the database. Anything unmapped
  * falls back to a fabric still instead of rendering an empty frame.
  */
+/**
+ * Art for a category tile, by slug.
+ *
+ * The leaves are mapped as well as the departments, because the band is
+ * built from leaves — without them every tile would fall through to the same
+ * fallback and the strip would be five copies of one photograph, which looks
+ * more broken than an empty section does.
+ */
 const CATEGORY_IMAGE: Record<string, string> = {
   men: '/brand/cat-hoodies.jpg',
   women: '/brand/cat-outerwear.jpg',
   accessories: '/brand/texture-fabric.jpg',
   footwear: '/catalog/short-grit.jpg',
   clothing: '/catalog/crew-ash.jpg',
+
+  'mens-training': '/brand/cat-compression.jpg',
+  'mens-knitwear': '/brand/cat-hoodies.jpg',
+  'mens-outerwear': '/brand/cat-outerwear.jpg',
+  'mens-bottoms': '/brand/cat-bottoms.jpg',
+  'mens-shirts': '/brand/cat-tees.jpg',
+  'mens-footwear': '/catalog/short-grit.jpg',
+
+  'womens-training': '/catalog/w-legging-black.jpg',
+  'womens-knitwear': '/catalog/w-hoodie-oat.jpg',
+  'womens-outerwear': '/catalog/w-jacket-shell.jpg',
+  'womens-bottoms': '/catalog/w-pant-studio.jpg',
+  'womens-dresses': '/catalog/w-tank-studio.jpg',
+
+  watches: '/catalog/a-bottle-steel.jpg',
+  bags: '/catalog/a-backpack.jpg',
+  headwear: '/catalog/a-cap-black.jpg',
 };
 const FALLBACK_IMAGE = '/brand/texture-fabric.jpg';
 
@@ -60,7 +85,35 @@ export default async function HomePage() {
    * ascending, limit 1. Doing it any cheaper would mean quoting the store's
    * global minimum on every card, which is wrong on all but one of them.
    */
-  const liveCategories = newest.categories.filter((c) => c.productCount > 0);
+  /**
+   * The band wants product types, not departments.
+   *
+   * The top level of this tree is Men / Women / Accessories, which makes the
+   * strip read as three wide doors rather than the row of narrow "what is it"
+   * tiles the design calls for. The leaves are the product types — Training,
+   * Knitwear, Outerwear — so the band is built from those, labelled with
+   * their parent because "Training" appears under both Men and Women and an
+   * unqualified tile would be ambiguous and, worse, duplicated.
+   *
+   * Falls back to the top level when nothing is nested, so a flat catalogue
+   * still renders a band rather than an empty section.
+   */
+  const leafCategories = newest.categories
+    .filter((c) => c.productCount > 0)
+    .flatMap((parent) =>
+      (parent.children ?? [])
+        .filter((child) => child.productCount > 0)
+        .map((child) => ({
+          ...child,
+          name: `${parent.name} ${child.name}`,
+        }))
+    );
+
+  const liveCategories = (
+    leafCategories.length > 0 ? leafCategories : newest.categories.filter((c) => c.productCount > 0)
+  )
+    .sort((a, b) => b.productCount - a.productCount)
+    .slice(0, 5);
 
   const cheapest = await Promise.all(
     liveCategories.map((c) =>
