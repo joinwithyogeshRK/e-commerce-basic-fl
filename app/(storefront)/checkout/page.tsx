@@ -280,7 +280,7 @@ export default function CheckoutPage() {
             </div>
           )}
 
-          <section>
+          <section className="reveal-left">
             <h2 className="font-display text-[20px] font-bold uppercase text-ink-bright">
               Deliver to
             </h2>
@@ -356,11 +356,11 @@ export default function CheckoutPage() {
             )}
           </section>
 
-          <section className="mt-10">
+          <section className="reveal-left mt-10">
             <h2 className="font-display text-[20px] font-bold uppercase text-ink-bright">
               Payment
             </h2>
-            <div className="mt-4 border border-line bg-surface p-5">
+            <div className="mt-4 card p-5">
               <div className="flex items-start gap-3">
                 <Lock size={17} className="mt-0.5 shrink-0 text-ink-dim" />
                 <div>
@@ -379,11 +379,58 @@ export default function CheckoutPage() {
                 </div>
               </div>
             </div>
+
+            {/* The methods the shopper will actually be offered.
+                Conditional on the provider being connected, because listing
+                payment methods on a store that cannot take payment is a
+                promise it cannot keep. Which of these appear is decided by
+                Razorpay from the order's currency and the account's enabled
+                methods — this is the shortlist, not a guarantee. */}
+            {quote.paymentsConfigured && (
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                {['UPI & QR', 'Cards', 'Netbanking', 'Wallets'].map((m) => (
+                  <span
+                    key={m}
+                    className="rounded-pill border border-line bg-surface-2 px-3 py-1.5 font-sans text-[12px] text-ink-dim"
+                  >
+                    {m}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* What happens after the button, in order. The left column used
+                to end here with a half-page of empty black below it. */}
+            <ol className="mt-8 space-y-5 border-t border-line-soft pt-7">
+              {[
+                ['Order placed', 'Stock is reserved for you straight away.'],
+                ['Payment', 'The Razorpay window opens. Card details never touch this site.'],
+                ['Confirmed', 'Paid only once Razorpay confirms it to us directly.'],
+                ['On its way', 'You get a tracking link when it is dispatched.'],
+              ].map(([title, detail], i) => (
+                <li key={title} className="flex gap-4">
+                  <span
+                    aria-hidden
+                    className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-pill border border-line bg-surface-2 font-display text-[11px] font-bold tabular-nums text-ink-dim"
+                  >
+                    {i + 1}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block font-display text-[13px] font-bold uppercase tracking-[0.05em] text-ink-bright">
+                      {title}
+                    </span>
+                    <span className="block font-sans text-[12.5px] leading-snug text-ink-dim">
+                      {detail}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ol>
           </section>
         </div>
 
-        <aside className="lg:sticky lg:top-28 lg:self-start">
-          <div className="border border-line bg-surface">
+        <aside className="reveal-right lg:sticky lg:top-28 lg:self-start">
+          <div className="panel overflow-hidden">
             <div className="border-b border-line p-5">
               <h2 className="font-display text-[17px] font-bold uppercase text-ink-bright">
                 Your order

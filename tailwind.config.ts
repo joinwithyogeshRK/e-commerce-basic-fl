@@ -85,6 +85,29 @@ const config: Config = {
         lift: '0 18px 50px -20px rgba(0,0,0,0.9)',
         pop: '0 10px 30px -10px rgba(0,0,0,0.8)',
         red: '0 10px 30px -12px rgba(225,6,0,0.6)',
+        /**
+         * A lit top edge over a deep drop.
+         *
+         * On a near-black page a shadow alone reads as nothing — there is no
+         * lighter ground for it to fall on. The inset highlight is what
+         * actually separates a panel from the page; the drop only gives it
+         * somewhere to sit.
+         */
+        glass: 'inset 0 1px 0 rgba(255,255,255,0.07), 0 18px 60px -24px rgba(0,0,0,0.95)',
+      },
+      /**
+       * There were no radius tokens at all, which is why every interior panel
+       * defaulted to a hard rectangle while the homepage used ad-hoc values.
+       * Three sizes, named for what they wrap, so a card and a panel cannot
+       * drift apart by one pixel across files.
+       */
+      borderRadius: {
+        card: '14px',
+        panel: '18px',
+        pill: '100px',
+      },
+      backdropBlur: {
+        glass: '14px',
       },
       transitionTimingFunction: {
         silk: 'cubic-bezier(0.16,1,0.3,1)',

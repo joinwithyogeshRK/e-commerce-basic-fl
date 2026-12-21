@@ -2,7 +2,7 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
+import { Minus, Plus, RotateCcw, ShieldCheck, ShoppingBag, Truck, Trash2 } from 'lucide-react';
 import { money } from '@/lib/format';
 import { useCart } from '@/components/cart/CartProvider';
 import EmptyBagSuggestions from '@/components/cart/EmptyBagSuggestions';
@@ -82,12 +82,15 @@ export default function CartPage() {
       </header>
 
       <div className="shell grid gap-10 py-10 lg:grid-cols-[1fr_360px] lg:gap-14 lg:py-14">
-        <ul className="divide-y divide-line">
+        <ul className="reveal-stagger space-y-4">
           {cart.lines.map((line) => (
-            <li key={line.variantId} className="flex gap-5 py-6 first:pt-0">
+            <li
+              key={line.variantId}
+              className="reveal-left card lift flex gap-5 p-4 sm:p-5"
+            >
               <Link
                 href={`/product/${line.productSlug}`}
-                className="relative aspect-[3/4] w-24 shrink-0 overflow-hidden bg-surface-2 sm:w-32"
+                className="relative aspect-[3/4] w-24 shrink-0 overflow-hidden rounded-card bg-surface-2 sm:w-32"
               >
                 {line.image?.url && (
                   <Image
@@ -132,7 +135,7 @@ export default function CartPage() {
                 )}
 
                 <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-4">
-                  <div className="flex items-center border border-line">
+                  <div className="flex items-center rounded-pill border border-line bg-surface-2">
                     <button
                       type="button"
                       disabled={busy}
@@ -165,6 +168,20 @@ export default function CartPage() {
                         {money(Number(line.unitPrice), line.currency)} each
                       </p>
                     )}
+                    {/* What they are actually saving on this line. Computed
+                        from the variant's own compare-at price, which the
+                        serialiser already sends — never a percentage anyone
+                        made up. Rendered only when there is a real saving. */}
+                    {(() => {
+                      const was = Number(line.compareAtPrice);
+                      const now = Number(line.unitPrice);
+                      if (!Number.isFinite(was) || was <= now) return null;
+                      return (
+                        <p className="mt-0.5 font-sans text-[12px] font-medium text-red">
+                          Saving {money((was - now) * line.quantity, line.currency)}
+                        </p>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -172,8 +189,8 @@ export default function CartPage() {
           ))}
         </ul>
 
-        <aside className="lg:sticky lg:top-28 lg:self-start">
-          <div className="border border-line bg-surface p-6">
+        <aside className="reveal-right lg:sticky lg:top-28 lg:self-start">
+          <div className="glass rounded-panel p-6">
             <h2 className="font-display text-[18px] font-bold uppercase text-ink-bright">
               Summary
             </h2>
@@ -195,7 +212,7 @@ export default function CartPage() {
               </span>
             </div>
 
-            <Link href="/checkout" className="btn-red mt-6 h-13 w-full py-4">
+            <Link href="/checkout" className="btn-red mt-6 h-13 w-full rounded-card py-4">
               Checkout
             </Link>
             <Link
@@ -204,9 +221,36 @@ export default function CartPage() {
             >
               Keep shopping
             </Link>
+
+            {/* Reassurance, not decoration. Each line is something the store
+                actually does: the courier is booked after payment, stock is
+                held at checkout, and no card details touch this domain. */}
+            <ul className="mt-6 space-y-2.5 border-t border-line-soft pt-5">
+              {[
+                [ShieldCheck, 'Card details are entered with Razorpay, never here'],
+                [Truck, 'Dispatched once payment clears'],
+                [RotateCcw, 'Stock is held for you from checkout'],
+              ].map(([Icon, text]) => {
+                const I = Icon as typeof ShieldCheck;
+                return (
+                  <li key={text as string} className="flex items-start gap-2.5">
+                    <I size={14} className="mt-0.5 shrink-0 text-ink-faint" />
+                    <span className="font-sans text-[12.5px] leading-snug text-ink-dim">
+                      {text as string}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         </aside>
       </div>
+
+      {/* Something to look at below the bag, rather than ending the page on a
+          button. Renders nothing when the catalogue cannot be reached. */}
+      <section className="shell pb-20">
+        <EmptyBagSuggestions />
+      </section>
     </>
   );
 }
