@@ -49,8 +49,31 @@ export default function DiscoverCards({
                 aria-hidden
                 className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-transparent"
               />
-              <h3 className="absolute inset-x-0 bottom-0 p-5 font-display text-[clamp(1.25rem,2.4vw,1.9rem)] font-bold uppercase italic leading-[0.95] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]">
-                {c.label}
+              {/* Two-tone, split on the last word.
+              
+                  The reference sets these as "Compression" in a red script
+                  over "TSHIRTS" in white block — the qualifier is the
+                  flourish, the noun is the label. Splitting on the last word
+                  reproduces that from live text without needing two fields
+                  per card, and a single-word label simply renders as the
+                  flourish alone, which is what their "Joggers" card does. */}
+              <h3 className="absolute inset-x-0 bottom-0 p-5 leading-[0.88] drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]">
+                {(() => {
+                  const words = c.label.trim().split(/\s+/);
+                  const noun = words.length > 1 ? words.pop()! : null;
+                  return (
+                    <>
+                      <span className="block font-display text-[clamp(1.3rem,2.6vw,2.1rem)] font-bold italic text-red">
+                        {words.join(' ')}
+                      </span>
+                      {noun && (
+                        <span className="block font-display text-[clamp(1.15rem,2.2vw,1.75rem)] font-bold uppercase tracking-[0.02em] text-white">
+                          {noun}
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
               </h3>
             </Link>
           ))}

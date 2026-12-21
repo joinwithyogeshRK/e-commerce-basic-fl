@@ -58,6 +58,16 @@ export default function ProductCard({
   priority?: boolean;
 }) {
   const [quickAdd, setQuickAdd] = useState(false);
+  /**
+   * Which of the card's images is showing.
+   *
+   * The listing payload carries two at most — a primary and a hover frame —
+   * because the grid deliberately does not ship every image of every
+   * product. So the dots show two, not a guess at how many the product
+   * really has, and a single-image product gets none at all rather than one
+   * lonely dot that does nothing.
+   */
+  const [frame, setFrame] = useState(0);
   const [variants, setVariants] = useState<Variant[] | null>(null);
   const [loading, setLoading] = useState(false);
   const { add, busy } = useCart();
@@ -112,7 +122,11 @@ export default function ProductCard({
                   priority={priority}
                   sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
                   className={`object-cover transition-all duration-700 ease-silk group-hover:scale-[1.04] ${
-                    product.secondaryImageUrl ? 'group-hover:opacity-0' : ''
+                    product.secondaryImageUrl
+                      ? frame === 1
+                        ? 'opacity-0'
+                        : 'group-hover:opacity-0'
+                      : ''
                   }`}
                 />
                 {/* The second photograph, cross-faded in underneath. Loaded
@@ -126,7 +140,9 @@ export default function ProductCard({
                     fill
                     loading="lazy"
                     sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                    className="object-cover opacity-0 transition-all duration-700 ease-silk group-hover:scale-[1.04] group-hover:opacity-100"
+                    className={`object-cover transition-all duration-700 ease-silk group-hover:scale-[1.04] ${
+                      frame === 1 ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    }`}
                   />
                 )}
               </>
@@ -144,19 +160,43 @@ export default function ProductCard({
           <span className="flag absolute left-3 top-3 rounded-sm">{off}% off</span>
         )}
 
+        {/* Frame dots. Buttons rather than decoration, so the second image is
+            reachable without a pointer — hover alone leaves it unavailable
+            on a touch screen and to anyone using a keyboard. */}
+        {product.secondaryImageUrl && (
+          <div className="absolute inset-x-0 bottom-3 z-20 flex justify-center gap-1.5">
+            {[0, 1].map((i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setFrame(i);
+                }}
+                aria-label={`Show image ${i + 1} of 2`}
+                aria-current={frame === i}
+                className={`h-1.5 rounded-pill transition-all duration-300 ease-silk ${
+                  frame === i ? 'w-5 bg-white' : 'w-1.5 bg-white/45 hover:bg-white/75'
+                }`}
+              />
+            ))}
+          </div>
+        )}
+
         {/* Quick add. Sits over the image corner so the grid stays dense. */}
         <button
           type="button"
           onClick={openQuickAdd}
           aria-label={`Add ${product.title} to bag`}
-          className="absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-white text-black opacity-0 shadow-pop transition-all duration-300 ease-silk hover:bg-red hover:text-white focus-visible:opacity-100 group-hover:opacity-100 max-lg:opacity-100"
+          className="absolute bottom-3 right-3 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-white text-black opacity-0 shadow-pop transition-all duration-300 ease-silk hover:bg-red hover:text-white focus-visible:opacity-100 group-hover:opacity-100 max-lg:opacity-100"
         >
           <Plus size={18} strokeWidth={2.5} />
         </button>
 
         {/* Size sheet, revealed over the lower image on intent. */}
         {quickAdd && (
-          <div className="absolute inset-x-0 bottom-0 border-t border-line-bright bg-black/92 p-4 backdrop-blur-sm animate-fade-up">
+          <div className="absolute inset-x-0 bottom-0 z-20 border-t border-line-bright bg-black/92 p-4 backdrop-blur-sm animate-fade-up">
             <div className="mb-2.5 flex items-center justify-between">
               <span className="font-sans text-[11px] uppercase tracking-label text-ink-dim">
                 {loading ? 'Loading…' : variants?.length ? 'Choose' : 'Unavailable'}
@@ -204,7 +244,13 @@ export default function ProductCard({
         <h3 className="card-title">
           <Link href={`/product/${product.slug}`} className="transition-colors hover:text-red">
             {/* Stretched link: the whole card is clickable, but only this is
-                the accessible name. */}
+                the accessible name.
+
+                It covers the media too, which is why every control sitting
+                over the image carries `z-20`. Without it this span — later
+                in the DOM, same stacking level — paints on top and silently
+                swallows the clicks: the dots and the quick-add button stay
+                visible, and pressing one navigates to the product instead. */}
             <span className="absolute inset-0 z-0" aria-hidden />
             {product.title}
           </Link>
