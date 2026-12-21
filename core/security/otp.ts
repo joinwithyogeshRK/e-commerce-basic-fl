@@ -1,4 +1,5 @@
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { isProduction } from '../config/env';
 import { requireAuthSecret } from '../config/env';
 
 /**
@@ -36,6 +37,45 @@ export function generateOtp(length = OTP_LENGTH): string {
   }
   // Astronomically unlikely; fail loudly rather than return a weak code.
   throw new Error('Could not generate an acceptable OTP');
+}
+
+/**
+ * A fixed development code for one number, or null.
+ *
+ * ── Why this is allowed to exist at all ────────────────────────────────────
+ * Real SMS to Indian numbers needs DLT registration, which takes days. Until
+ * it clears there is no way to receive a code, so development needs a
+ * predictable way back in.
+ *
+ * ── Why it can never reach production ──────────────────────────────────────
+ * The gate is the first line and it is on `APP_ENV`, not on whether the
+ * variable happens to be set. A constant code on a public storefront is not a
+ * weakened check, it is the absence of one: anyone could type the owner's
+ * number, enter the code and reach the admin. Note that the two codes this
+ * was built for, `000000` and `111111`, are both in `WEAK_CODES` above —
+ * codes this module refuses to generate precisely because they are guessed
+ * first.
+ *
+ * Returning null falls through to a real random code, so a missing or
+ * malformed entry degrades to normal behaviour rather than to a fixed one.
+ */
+export function fixedOtpFor(phoneE164: string): string | null {
+  if (isProduction) return null;
+
+  const configured = process.env.DEV_FIXED_OTPS;
+  if (!configured) return null;
+
+  for (const pair of configured.split(',')) {
+    const [phone, code] = pair.split(':').map((part) => part.trim());
+    if (!phone || !code) continue;
+    if (phone !== phoneE164) continue;
+    // A fixed code still has to be the shape the verifier expects, or it
+    // would be accepted here and rejected at the comparison.
+    if (!new RegExp(`^\\d{${OTP_LENGTH}}$`).test(code)) continue;
+    return code;
+  }
+
+  return null;
 }
 
 export function hashOtp(code: string, phoneE164: string): string {

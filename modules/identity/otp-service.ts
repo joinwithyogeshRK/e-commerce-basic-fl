@@ -14,7 +14,7 @@ import { AppError } from '@/core/errors/app-error';
 import { env } from '@/core/config/env';
 import { log, getContext } from '@/core/observability/context';
 import { normalisePhone } from '@/core/security/phone';
-import { generateOtp, hashOtp, maskPhone, otpMatches } from '@/core/security/otp';
+import { fixedOtpFor, generateOtp, hashOtp, maskPhone, otpMatches } from '@/core/security/otp';
 import { createSession, revokeAllUserSessions } from '@/core/security/session';
 import { ROLES } from '@/core/security/rbac';
 import { sendSms } from '@/core/sms';
@@ -99,7 +99,10 @@ export async function requestOtp(input: RequestOtpInput): Promise<RequestOtpResu
     }
   }
 
-  const code = generateOtp();
+  // A fixed development code where one is configured for this number, and a
+  // real random one otherwise. `fixedOtpFor` returns null in production
+  // regardless of configuration, so this cannot become the live path.
+  const code = fixedOtpFor(phone.e164) ?? generateOtp();
   const expiresAt = new Date(Date.now() + env.OTP_TTL_SECONDS * 1000);
 
   // Any still-live challenge for this number is retired first, so only one

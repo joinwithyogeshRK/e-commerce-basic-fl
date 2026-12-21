@@ -91,6 +91,15 @@ const serverSchema = z.object({
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(15).max(300).default(60),
   /** Fallback region for numbers typed without a country code. */
   DEFAULT_PHONE_COUNTRY: z.string().length(2).default('IN'),
+  /**
+   * Fixed sign-in codes for development, as `+911234567890:000000` pairs
+   * separated by commas.
+   *
+   * Never read when `APP_ENV=production` — see `fixedOtpFor`. A constant code
+   * on a public store is not a weakened check, it is no check: anyone could
+   * type the owner's number and walk into the admin.
+   */
+  DEV_FIXED_OTPS: z.string().optional(),
 
   /** Shared secret the cron scheduler presents to /api/v1/jobs/run. */
   JOB_RUNNER_TOKEN: z.string().min(16).optional(),
