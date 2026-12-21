@@ -55,6 +55,15 @@ export default function FeedBand({ title }: { title: string }) {
 
     let frame = 0;
     let last = performance.now();
+    /**
+     * The position is kept here rather than read back from `scrollLeft`.
+     *
+     * At this speed a frame advances about 0.4px, and `scrollLeft` rounds on
+     * write — so reading it back and adding the delta each frame rounded the
+     * increment away every time and the row never moved at all. Accumulating
+     * in a float and only writing to the DOM keeps the fraction.
+     */
+    let pos = el.scrollLeft;
 
     const step = (now: number) => {
       const dt = Math.min(now - last, 64) / 1000;
@@ -64,8 +73,13 @@ export default function FeedBand({ title }: { title: string }) {
         // One copy's width. Rewinding by exactly this lands on an identical
         // frame, which is what makes the wrap invisible.
         const half = el.scrollWidth / 2;
-        const next = el.scrollLeft + DRIFT * dt;
-        el.scrollLeft = next >= half ? next - half : next;
+        pos += DRIFT * dt;
+        if (half > 0 && pos >= half) pos -= half;
+        el.scrollLeft = pos;
+      } else {
+        // Resync after a drag, so resuming carries on from where they left
+        // it rather than snapping back to our own stale position.
+        pos = el.scrollLeft;
       }
 
       frame = requestAnimationFrame(step);
