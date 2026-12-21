@@ -24,14 +24,11 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic';
 
 /**
- * Imagery for the two category bands.
+ * Art for a category tile, by slug.
  *
  * The catalogue models categories but not their art direction, so the mapping
- * lives here rather than being written into the database. Anything unmapped
- * falls back to a fabric still instead of rendering an empty frame.
- */
-/**
- * Art for a category tile, by slug.
+ * lives here rather than in the database. Anything unmapped falls back to a
+ * fabric still instead of rendering an empty frame.
  *
  * The leaves are mapped as well as the departments, because the band is
  * built from leaves — without them every tile would fall through to the same
@@ -45,9 +42,9 @@ const CATEGORY_IMAGE: Record<string, string> = {
   footwear: '/catalog/short-grit.jpg',
   clothing: '/catalog/crew-ash.jpg',
 
-  'mens-training': '/brand/cat-compression.jpg',
-  'mens-knitwear': '/brand/cat-hoodies.jpg',
-  'mens-outerwear': '/brand/cat-outerwear.jpg',
+  'mens-training': '/catalog/m-vest-training.jpg',
+  'mens-knitwear': '/catalog/m-hoodie-slate.jpg',
+  'mens-outerwear': '/catalog/m-jacket-shell.jpg',
   'mens-bottoms': '/brand/cat-bottoms.jpg',
   'mens-shirts': '/brand/cat-tees.jpg',
   'mens-footwear': '/catalog/short-grit.jpg',
@@ -80,12 +77,6 @@ export default async function HomePage() {
   ]);
 
   /**
-   * "from X" on a category card has to be that category's cheapest live
-   * product, so it is one keyset read per live category — ordered by price
-   * ascending, limit 1. Doing it any cheaper would mean quoting the store's
-   * global minimum on every card, which is wrong on all but one of them.
-   */
-  /**
    * The band wants product types, not departments.
    *
    * The top level of this tree is Men / Women / Accessories, which makes the
@@ -115,6 +106,12 @@ export default async function HomePage() {
     .sort((a, b) => b.productCount - a.productCount)
     .slice(0, 5);
 
+  /**
+   * "from X" has to be that category's own cheapest live product, so this is
+   * one keyset read per tile — price ascending, limit 1. Doing it any cheaper
+   * would quote the store's global minimum on every card, which is wrong on
+   * all but one of them.
+   */
   const cheapest = await Promise.all(
     liveCategories.map((c) =>
       loadShopData(parseQuery({}, { category: c.slug, sort: 'price_asc', limit: 1 }))
