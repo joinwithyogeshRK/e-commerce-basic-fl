@@ -1,7 +1,11 @@
 import type { Metadata } from 'next';
 import { requirePermissionPage } from '@/core/security/guards';
 import { PERMISSIONS } from '@/core/security/rbac';
-import { getCheckoutPolicy } from '@/modules/orders/checkout-config';
+import {
+  readCheckoutPolicyOverride,
+  resolveCheckoutPolicy,
+} from '@/modules/platform/store-settings';
+import CheckoutPolicyForm from '@/components/admin/CheckoutPolicyForm';
 import { readRazorpayConfig } from '@/modules/payments/razorpay';
 import { readShiprocketConfig } from '@/modules/shipping/shiprocket';
 import { PARCEL_DEFAULTS } from '@/modules/shipping/shipping-service';
@@ -22,7 +26,10 @@ export const dynamic = 'force-dynamic';
 export default async function AdminSettingsPage() {
   await requirePermissionPage(PERMISSIONS.SETTINGS_WRITE, '/admin/settings');
 
-  const policy = getCheckoutPolicy();
+  const [policy, override] = await Promise.all([
+    resolveCheckoutPolicy(),
+    readCheckoutPolicyOverride(),
+  ]);
   const razorpay = readRazorpayConfig();
   const shiprocket = readShiprocketConfig();
   const env = process.env;
@@ -229,5 +236,14 @@ export default async function AdminSettingsPage() {
     },
   ];
 
-  return <SettingsView groups={groups} />;
+  return (
+    <div className="space-y-8">
+      <CheckoutPolicyForm
+        initial={override}
+        fromEnvironment={override === null}
+        currency={process.env.STORE_CURRENCY ?? 'INR'}
+      />
+      <SettingsView groups={groups} />
+    </div>
+  );
 }

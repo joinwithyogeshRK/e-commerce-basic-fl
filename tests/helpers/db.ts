@@ -23,6 +23,7 @@ export const db = () => getDb();
 
 /** Order matters: children before parents. */
 const TABLES = [
+  'store_settings',
   'inventory_movements',
   'inventory_reservations',
   'inventory',

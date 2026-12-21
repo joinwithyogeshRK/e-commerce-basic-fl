@@ -24,11 +24,11 @@ import { priceDelivery } from './delivery-pricing';
 import { validateCoupon } from '@/modules/promotions/coupon-service';
 import { placeOrder, type PlacedOrder } from './order-service';
 import {
-  getCheckoutPolicy,
   requireConfiguredCheckout,
   type CheckoutPolicy,
 } from './checkout-config';
 import { isRazorpayConfigured } from '@/modules/payments/razorpay';
+import { resolveCheckoutPolicy } from '@/modules/platform/store-settings';
 
 /** Idempotency namespace for order creation. */
 export const CHECKOUT_SCOPE = 'orders.checkout';
@@ -441,7 +441,7 @@ export async function quoteCheckout(
   }
 
   const { lines, issues } = await revalidateCartLines(cart.id, db);
-  const policy = getCheckoutPolicy();
+  const policy = await resolveCheckoutPolicy();
 
   // A bag spanning currencies has no subtotal to state, let alone a total.
   // `computeTotals` would throw on it — correct underneath an order, wrong
@@ -631,7 +631,7 @@ export async function checkout(
   // HTTP call to the courier must not run with a cart row locked, and the
   // amount charged has to be one the courier actually quoted for this
   // address — not a constant, and never a figure from the request.
-  const basePolicy = getCheckoutPolicy();
+  const basePolicy = await resolveCheckoutPolicy();
   let pricedPolicy = basePolicy;
 
   if (basePolicy.shipping.mode === 'courier') {

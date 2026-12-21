@@ -5,11 +5,15 @@ import { AlertTriangle, Check, Minus } from 'lucide-react';
  *
  * A server component, and read-only — these are environment variables, set on
  * the deployment and auditable in version control beside the release that
- * applied them. A form here would let one person change a tax rate on a
- * Friday afternoon with no record of it but a database row.
+ * applied them. Its job is to be honest rather than powerful: it shows what
+ * is set, what is missing, and the exact variable name to set next.
  *
- * So this page's job is to be honest rather than powerful: it shows what is
- * set, what is missing, and the exact variable name to set next.
+ * Shipping and tax used to be listed here too, under the argument that a form
+ * would let one person change a tax rate on a Friday afternoon with no record
+ * of it but a database row. They now have a form, above this view, because
+ * the objection was really about the missing record rather than the form —
+ * every save writes an audit entry naming the actor and the previous values.
+ * The rest of this page stays read-only: a key secret has no safe form.
  */
 
 export type SettingState = 'ok' | 'missing' | 'neutral';

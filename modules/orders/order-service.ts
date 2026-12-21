@@ -18,11 +18,11 @@ import { getAddress, toAddressSnapshot } from '@/modules/identity/address-servic
 import { recordAudit } from '@/modules/platform/audit-service';
 import { assertOneCurrency, computeTotals, revalidateCartLines } from './checkout-service';
 import {
-  getCheckoutPolicy,
   requireConfiguredCheckout,
   type CheckoutPolicy,
 } from './checkout-config';
 import type { Tx } from '@/core/db/client';
+import { resolveCheckoutPolicy } from '@/modules/platform/store-settings';
 
 /**
  * Order placement.
@@ -136,7 +136,7 @@ export async function placeOrder(input: PlaceOrderInput, tx: Tx): Promise<Placed
   // `pricedPolicy` is passed in by `checkout()`, which resolved any courier
   // quote *before* opening this transaction. Doing it here would hold a row
   // lock open across an HTTP call to the courier.
-  const policy = input.pricedPolicy ?? getCheckoutPolicy();
+  const policy = input.pricedPolicy ?? (await resolveCheckoutPolicy(tx));
   requireConfiguredCheckout(policy);
 
   /* ---------- 1. lock the cart ---------- */

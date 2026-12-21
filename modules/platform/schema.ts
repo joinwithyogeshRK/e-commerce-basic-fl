@@ -208,6 +208,35 @@ export const coupons = pgTable(
 );
 
 /* ------------------------------------------------------------------ *
+ *  Store settings
+ * ------------------------------------------------------------------ */
+
+/**
+ * Operator-editable policy, one row per setting.
+ *
+ * Shipping and tax used to live only in environment variables, on the
+ * reasoning that they are deployment-wide and should be auditable in version
+ * control. That holds for a store whose rates never move. It does not hold
+ * for GST: an Indian seller crosses the registration threshold mid-trading
+ * and has to start charging on a specific date, and "redeploy the site" is
+ * the wrong answer to "we registered this morning".
+ *
+ * So the value moves here and the environment becomes the fallback. Nothing
+ * is guessed in either place — an unset setting and an unset variable both
+ * leave the policy unconfigured, and checkout still refuses to price rather
+ * than inventing a rate.
+ *
+ * Every write is audited, because this is the number that decides how much
+ * tax a customer is charged.
+ */
+export const storeSettings = pgTable('store_settings', {
+  key: varchar('key', { length: 64 }).primaryKey(),
+  value: jsonb('value').notNull(),
+  updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
+  ...timestamps,
+});
+
+/* ------------------------------------------------------------------ *
  *  Reviews
  * ------------------------------------------------------------------ */
 

@@ -40,6 +40,24 @@ const envSchema = z.object({
   CHECKOUT_TAX_BPS: z.coerce.number().int().min(0).max(10_000).optional(),
 });
 
+/**
+ * The same policy, as an operator can save it from the admin screens.
+ *
+ * Every field is optional and each falls back to its environment variable
+ * independently, so a shop can take tax into the database the day it
+ * registers for GST without also having to restate its delivery charge.
+ */
+export const checkoutPolicyOverrideSchema = z.object({
+  shippingMode: shippingModeSchema.optional(),
+  /** Minor units. Required when `shippingMode` is `flat`. */
+  shippingFlatMinor: z.number().int().min(0).optional(),
+  taxMode: taxModeSchema.optional(),
+  /** Basis points. 500 = 5%. Required when the mode charges tax. */
+  taxBps: z.number().int().min(0).max(10_000).optional(),
+});
+
+export type CheckoutPolicyOverride = z.infer<typeof checkoutPolicyOverrideSchema>;
+
 export type ShippingPolicy =
   | { mode: 'unconfigured' }
   | { mode: 'free' }
@@ -140,7 +158,10 @@ function readTax(env: z.infer<typeof envSchema>): { policy: TaxPolicy; missing: 
  * Read per call rather than frozen at import so a test can exercise both the
  * configured and the unconfigured path without reloading modules.
  */
-export function getCheckoutPolicy(source: NodeJS.ProcessEnv = process.env): CheckoutPolicy {
+export function getCheckoutPolicy(
+  source: NodeJS.ProcessEnv = process.env,
+  override?: CheckoutPolicyOverride | null
+): CheckoutPolicy {
   const parsed = envSchema.safeParse(source);
 
   if (!parsed.success) {
@@ -152,8 +173,19 @@ export function getCheckoutPolicy(source: NodeJS.ProcessEnv = process.env): Chec
     };
   }
 
-  const shipping = readShipping(parsed.data);
-  const tax = readTax(parsed.data);
+  // A saved setting wins over the deployed variable, field by field. An
+  // absent field is not a decision, so it falls through rather than
+  // overwriting the environment with undefined.
+  const effective: z.infer<typeof envSchema> = {
+    CHECKOUT_SHIPPING_MODE: override?.shippingMode ?? parsed.data.CHECKOUT_SHIPPING_MODE,
+    CHECKOUT_SHIPPING_FLAT_MINOR:
+      override?.shippingFlatMinor ?? parsed.data.CHECKOUT_SHIPPING_FLAT_MINOR,
+    CHECKOUT_TAX_MODE: override?.taxMode ?? parsed.data.CHECKOUT_TAX_MODE,
+    CHECKOUT_TAX_BPS: override?.taxBps ?? parsed.data.CHECKOUT_TAX_BPS,
+  };
+
+  const shipping = readShipping(effective);
+  const tax = readTax(effective);
   const missing = [...shipping.missing, ...tax.missing];
 
   return {

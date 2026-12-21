@@ -99,6 +99,13 @@
       "when": 1797414859792,
       "tag": "0013_absurd_energizer",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797848576849,
+      "tag": "0014_store_settings",
+      "breakpoints": true
     }
   ]
 }
