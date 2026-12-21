@@ -110,8 +110,12 @@ export default function FeedBand({ title }: { title: string }) {
   }, [centre, START]);
 
   return (
-    <section className="overflow-hidden border-b border-line-soft bg-black py-16 lg:py-20">
-      <div className="shell reveal">
+    <section className="relative isolate overflow-hidden border-b border-line-soft bg-black py-16 lg:py-20">
+      <div
+        aria-hidden
+        className="bloom bloom-amber left-1/2 top-[18%] h-[560px] w-[760px] -translate-x-1/2 opacity-30"
+      />
+      <div className="above-bloom shell reveal">
         <h2 className="section-title mb-10">{title}</h2>
       </div>
 
@@ -130,7 +134,7 @@ export default function FeedBand({ title }: { title: string }) {
         onMouseLeave={resume}
         onFocusCapture={pause}
         onBlurCapture={resume}
-        className="no-scrollbar feed-track flex items-center gap-[52px] overflow-x-auto px-0 py-[90px]"
+        className="above-bloom no-scrollbar feed-track flex items-center gap-[52px] overflow-x-auto px-0 py-[90px]"
       >
         {tiles.map((f, i) => {
           /**

@@ -509,6 +509,76 @@
   }
 }
 
+/* Bloom: a soft colour swell behind a section.
+
+   The page is near-black, so a section can only be lifted off it by light —
+   a border or a lighter panel just draws another box. These are big, heavily
+   blurred radial gradients sitting behind the content, which read as the
+   page being lit from somewhere rather than as a shape on it.
+
+   Three rules keep them from turning into decoration for its own sake:
+
+   - They are `pointer-events: none` and `aria-hidden`, so they never
+     intercept a click or reach a screen reader.
+   - They sit at `z-index: 0` under content at `z-index: 1`, rather than
+     being backgrounds on the section itself — a background would be clipped
+     by the section's own bounds and the whole point is that the light
+     spills past them.
+   - Opacity is low enough that text contrast above them is unaffected. A
+     bloom that forces you to re-check contrast is too bright.
+
+   Amber is the decorative one. Red is kept for price meaning — see the note
+   on the colour tokens — so `bloom-red` is used only where the content
+   underneath is itself about an offer. */
+.bloom {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: 9999px;
+  filter: blur(90px);
+  opacity: 0.5;
+}
+
+.bloom-amber {
+  background: radial-gradient(circle, rgba(255, 164, 4, 0.5) 0%, rgba(255, 164, 4, 0) 70%);
+}
+
+.bloom-red {
+  background: radial-gradient(circle, rgba(225, 6, 0, 0.45) 0%, rgba(225, 6, 0, 0) 70%);
+}
+
+/* Content that sits above a bloom has to be told to, since the bloom is
+   positioned and would otherwise paint over static siblings. */
+.above-bloom {
+  position: relative;
+  z-index: 1;
+}
+
+/* A word or phrase picked out of a headline.
+
+   The highlight is drawn as a background sized to the text's own box rather
+   than as a block behind the whole line, so it hugs the words the way a
+   marker would. `box-decoration-break` is what keeps it correct when the
+   phrase wraps — without it the swash is drawn once across the union of
+   both lines, leaving a slab hanging in the gap. */
+.marked {
+  /* The stops are measured against the line box, not the glyphs, and the
+     display face is set at 0.95 leading — so stops tuned by eye on body
+     copy land under the letters instead of through them. These sit the
+     swash across the lower third of the characters, where a marker would
+     actually fall. */
+  background-image: linear-gradient(
+    180deg,
+    transparent 46%,
+    rgba(255, 164, 4, 0.32) 46%,
+    rgba(255, 164, 4, 0.32) 80%,
+    transparent 80%
+  );
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  padding-inline: 0.08em;
+}
+
 /* A frosted surface.
 
    Deliberately not inside the reveal guard: this is a static material, not an

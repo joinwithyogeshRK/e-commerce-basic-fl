@@ -44,7 +44,22 @@ const config: Config = {
           deep: '#B30500',
           glow: '#FF2A24',
         },
+        /**
+         * Amber.
+         *
+         * Already here as the review-star fill, now also the page's second
+         * accent. It is deliberately the *only* colour allowed to decorate:
+         * red carries price meaning everywhere in this system — discount,
+         * add-to-bag, place-order — so using it to draw the eye would make a
+         * red thing on the page ambiguous between "this costs less" and
+         * "look here". Amber has no such job, so it can take that one.
+         */
         star: '#FFA404',
+        amber: {
+          DEFAULT: '#FFA404',
+          deep: '#C77A00',
+          glow: '#FFC24D',
+        },
 
         /* ---- Compatibility aliases -------------------------------------
          * The admin and account screens were written against the previous
