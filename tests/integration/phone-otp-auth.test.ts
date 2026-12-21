@@ -314,6 +314,30 @@ describe('phone + OTP authentication', () => {
     });
   });
 
+  it('issues a fixed code without calling the provider at all', async () => {
+    // A fixed code is a standing secret the holder of the number already
+    // knows, so there is nothing to deliver. Sending it anyway was a real
+    // bug: the mock adapter refuses in production by design, which turned
+    // every break-glass sign-in into a 503 for a code the caller could
+    // already have typed. The provider is set to fail here precisely to
+    // prove it is never consulted.
+    sms.reset();
+    sms.mode = 'fail';
+    process.env.DEV_FIXED_OTPS = `${PHONE}:486886`;
+
+    try {
+      const result = await requestOtp({ phone: PHONE });
+      expect(result).toBeTruthy();
+      expect(sms.sent).toHaveLength(0);
+
+      // And the code still works, which is the point of issuing it.
+      const verified = await verifyOtp({ phone: PHONE, code: '486886' });
+      expect(verified.userId).toBeTruthy();
+    } finally {
+      delete process.env.DEV_FIXED_OTPS;
+    }
+  });
+
   it('refuses when the provider throws, rather than failing as an internal error', async () => {
     sms.reset();
     sms.mode = 'throw';

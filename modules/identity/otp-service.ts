@@ -17,7 +17,7 @@ import { normalisePhone } from '@/core/security/phone';
 import { fixedOtpFor, generateOtp, hashOtp, maskPhone, otpMatches } from '@/core/security/otp';
 import { createSession, revokeAllUserSessions } from '@/core/security/session';
 import { ROLES } from '@/core/security/rbac';
-import { sendSms } from '@/core/sms';
+import { sendSms, type SmsResult } from '@/core/sms';
 import { correlationSignature } from '@/core/sms/delivery-report';
 
 /**
@@ -99,10 +99,12 @@ export async function requestOtp(input: RequestOtpInput): Promise<RequestOtpResu
     }
   }
 
-  // A fixed development code where one is configured for this number, and a
-  // real random one otherwise. `fixedOtpFor` returns null in production
-  // regardless of configuration, so this cannot become the live path.
-  const code = fixedOtpFor(phone.e164) ?? generateOtp();
+  // A fixed code where one is configured for this number, and a real random
+  // one otherwise. Outside production that is `DEV_FIXED_OTPS`; in production
+  // it is the `PROD_SIGNIN_CODES` break-glass, which refuses weak codes.
+  const fixed = fixedOtpFor(phone.e164);
+  const isFixedCode = fixed !== null;
+  const code = fixed ?? generateOtp();
   const expiresAt = new Date(Date.now() + env.OTP_TTL_SECONDS * 1000);
 
   // Any still-live challenge for this number is retired first, so only one
@@ -136,7 +138,17 @@ export async function requestOtp(input: RequestOtpInput): Promise<RequestOtpResu
   // previous reasoning — that surfacing it would leak infrastructure detail —
   // is answered at the throw site; what it produced in practice was a 200
   // telling a customer a code was coming when none had been sent.
-  const delivery = await sendSms({
+  //
+  // Except when the code is a fixed one. That is a standing secret the holder
+  // of the number already knows, so there is nothing to deliver — and trying
+  // to deliver it is actively wrong: the mock adapter refuses in production
+  // by design, which turned every break-glass sign-in into a 503 for a code
+  // the caller could already have typed. Skipping the send is recorded as
+  // its own delivery status rather than faked as a success, so the challenge
+  // row still says honestly how the code reached the customer.
+  const delivery: SmsResult = isFixedCode
+    ? { status: 'accepted', provider: 'fixed-code', messageId: `fixed_${challenge.id}` }
+    : await sendSms({
     to: phone.e164,
     // Free-text form, used by providers that accept arbitrary content and by
     // the mock adapter so a developer can read the code.
