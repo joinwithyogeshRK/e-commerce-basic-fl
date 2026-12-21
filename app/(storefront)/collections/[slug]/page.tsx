@@ -44,6 +44,8 @@ export default async function CollectionPage({
       products={data.products}
       categories={data.categories}
       collections={data.collections}
+      total={data.total}
+      nextCursor={data.nextCursor}
       lockedFilter="collection"
     />
   );

@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { SlidersHorizontal, X } from 'lucide-react';
 import ProductCard, { type ProductCardData } from '@/components/shop/ProductCard';
+import LoadMore from '@/components/shop/LoadMore';
 import type { FilterNode } from '@/modules/catalog/page-data';
 
 export type ShopViewProps = {
@@ -14,6 +15,8 @@ export type ShopViewProps = {
   categories: FilterNode[];
   collections: { slug: string; title: string; productCount: number }[];
   total?: number;
+  /** Keyset cursor for the next page, when there is one. */
+  nextCursor?: string | null;
   /** Omitted on pages whose category/collection is fixed by the route. */
   lockedFilter?: 'category' | 'collection';
 };
@@ -38,6 +41,8 @@ export default function ShopView({
   products,
   categories,
   collections,
+  total,
+  nextCursor,
   lockedFilter,
 }: ShopViewProps) {
   const router = useRouter();
@@ -178,10 +183,10 @@ export default function ShopView({
           <button
             type="button"
             onClick={() => setPanel(true)}
-            className="btn-primary btn-sm lg:hidden"
+            className="pill"
           >
             <SlidersHorizontal size={15} strokeWidth={2} />
-            Filters
+            Show filters
             {activeCount > 0 && (
               <span className="ml-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red px-1 text-[11px] text-white">
                 {activeCount}
@@ -197,7 +202,13 @@ export default function ShopView({
               pending ? 'opacity-40' : ''
             }`}
           >
-            <span className="text-ink-bright">{products.length}</span>{' '}
+            {/* "12/70" only when there is genuinely more behind the page.
+                When everything matching is on screen the slash is noise, and
+                "12/12" reads like a bug. */}
+            <span className="text-ink-bright">{products.length}</span>
+            {typeof total === 'number' && total > products.length && (
+              <span className="text-ink-dim">/{total}</span>
+            )}{' '}
             {products.length === 1 ? 'piece' : 'pieces'}
           </p>
 
@@ -246,11 +257,26 @@ export default function ShopView({
                 )}
               </div>
             ) : (
-              <div className="reveal-grid grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:gap-x-5 xl:grid-cols-4">
-                {products.map((p, i) => (
-                  <ProductCard key={p.id} product={p} priority={i < 4} />
-                ))}
-              </div>
+              <>
+                <div className="reveal-grid grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:gap-x-5 xl:grid-cols-4">
+                  {products.map((p, i) => (
+                    <ProductCard key={p.id} product={p} priority={i < 4} />
+                  ))}
+                </div>
+
+                {nextCursor && (
+                  <LoadMore
+                    // Keyed on the filters so changing one throws away the
+                    // appended pages. Page 4 of the old filter is not page 4
+                    // of the new one.
+                    key={params.toString()}
+                    initialCursor={nextCursor}
+                    query={params.toString()}
+                    total={total}
+                    shown={products.length}
+                  />
+                )}
+              </>
             )}
           </div>
         </div>

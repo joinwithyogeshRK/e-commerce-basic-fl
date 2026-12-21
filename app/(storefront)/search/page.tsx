@@ -43,6 +43,8 @@ export default async function SearchPage({
       products={data.products}
       categories={data.categories}
       collections={data.collections}
+      total={data.total}
+      nextCursor={data.nextCursor}
     />
   );
 }

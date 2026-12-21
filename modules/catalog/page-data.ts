@@ -51,6 +51,8 @@ export type ShopData = {
   categories: FilterNode[];
   collections: { slug: string; title: string; productCount: number }[];
   shown: number;
+  /** How many products match the filters in total, not just on this page. */
+  total: number;
   nextCursor: string | null;
 };
 
@@ -109,6 +111,7 @@ export async function loadShopData(query: ProductListQuery): Promise<ShopData> {
       productCount: facets.collections[c.slug] ?? 0,
     })),
     shown: listing.items.length,
+    total: facets.matching,
     nextCursor: listing.nextCursor,
   };
 }
@@ -136,6 +139,13 @@ export async function loadSearchData(
       productCount: facets.collections[c.slug] ?? 0,
     })),
     shown: result.items.length,
+    // Search narrows by text as well as by filters, and `facetCounts` knows
+    // only the filters — so `facets.matching` would count every product in
+    // the category regardless of the term, and the grid would read "12 of
+    // 70" for a search that genuinely has twelve hits. Until the search
+    // itself returns a count, the only number we can stand behind is how
+    // many came back.
+    total: result.items.length,
     nextCursor: result.nextCursor,
     strategy: result.strategy,
   };

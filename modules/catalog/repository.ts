@@ -202,9 +202,32 @@ function keysetPredicate(sort: ProductListQuery['sort'], cursor: Cursor | null):
     default: {
       const k = cursor.k == null ? null : sql`${String(cursor.k)}::timestamptz`;
       if (k === null) return sql`${products}.id < ${cursor.id}`;
+
+      /**
+       * Both sides are truncated to milliseconds before comparing.
+       *
+       * Postgres keeps `timestamptz` to the microsecond — 09:09:48.391305 —
+       * but the cursor carries `Date.toISOString()`, which stops at
+       * milliseconds: 09:09:48.391Z. The driver has already thrown the
+       * microseconds away by the time the value reaches us, so the cursor
+       * cannot carry them back.
+       *
+       * Untruncated, that makes BOTH branches false for every row sharing
+       * that timestamp: `.391305 < .391` is false, and `.391305 = .391` is
+       * false too. The tie-break never runs and the whole group is skipped.
+       * With this catalogue — 34 products across two timestamps — page two
+       * silently jumped 25 products and page three returned nothing, which
+       * read as "the catalogue ends at 16".
+       *
+       * Truncating the column costs the plain index on `created_at` here.
+       * That is the right trade: a fast query that loses two thirds of the
+       * catalogue is not a fast query. If this grows, the fix is an index on
+       * `date_trunc('milliseconds', created_at)`, not removing the truncation.
+       */
+      const createdMs = sql`date_trunc('milliseconds', ${products.createdAt})`;
       return or(
-        sql`${products.createdAt} < ${k}`,
-        and(sql`${products.createdAt} = ${k}`, sql`${products}.id < ${cursor.id}`)
+        sql`${createdMs} < ${k}`,
+        and(sql`${createdMs} = ${k}`, sql`${products}.id < ${cursor.id}`)
       );
     }
   }
@@ -359,6 +382,14 @@ export type FacetCounts = {
   collections: Record<string, number>;
   /** How many of the current results are on sale. */
   onSale: number;
+  /**
+   * How many products match the current filters in total.
+   *
+   * Not the length of the returned page — the listing is keyset-paginated,
+   * so a page of twelve says nothing about whether there are seventy behind
+   * it. The grid's "12 of 70" needs the second number.
+   */
+  matching: number;
 };
 
 /**
@@ -374,13 +405,16 @@ export async function facetCounts(
 ): Promise<FacetCounts> {
   const d = exec as ReturnType<typeof getDb>;
 
-  const [categoryWhere, collectionWhere, onSaleWhere] = await Promise.all([
+  const [categoryWhere, collectionWhere, onSaleWhere, allWhere] = await Promise.all([
     productFilters(query, d, 'category'),
     productFilters(query, d, 'collection'),
     productFilters(query, d, 'onSale'),
+    // No omission: this one counts the query exactly as asked, which is what
+    // makes it the denominator rather than another facet.
+    productFilters(query, d),
   ]);
 
-  const [categoryRows, collectionRows, onSaleRows] = await Promise.all([
+  const [categoryRows, collectionRows, onSaleRows, matchingRows] = await Promise.all([
     categoryWhere === null
       ? Promise.resolve([])
       : d.execute<{ slug: string; n: number }>(sql`
@@ -418,6 +452,12 @@ export async function facetCounts(
           select count(*)::int as n from ${products}
           where ${and(...onSaleWhere)} and ${products}.on_sale = true
         `),
+
+    allWhere === null
+      ? Promise.resolve([])
+      : d.execute<{ n: number }>(sql`
+          select count(*)::int as n from ${products} where ${and(...allWhere)}
+        `),
   ]);
 
   const rows = <T,>(result: unknown): T[] =>
@@ -431,6 +471,7 @@ export async function facetCounts(
       rows<{ slug: string; n: number }>(collectionRows).map((r) => [r.slug, Number(r.n)])
     ),
     onSale: Number(rows<{ n: number }>(onSaleRows)[0]?.n ?? 0),
+    matching: Number(rows<{ n: number }>(matchingRows)[0]?.n ?? 0),
   };
 }
 
