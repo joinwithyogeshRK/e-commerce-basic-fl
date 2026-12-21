@@ -137,12 +137,34 @@ async function main() {
   }
 
   if (!DRY) {
-    const left: any = await db.execute(sql.raw(
-      `select count(*)::int as n from product_variants where currency <> 'INR'`
-    ));
-    const n = (left.rows ?? left)[0].n;
-    console.log(`\n  ${changed} variants repriced. Still not INR: ${n}`);
-    if (n > 0) throw new Error('Some variants are still not in rupees.');
+    // `products` carries a denormalised min_price/max_price/currency, which
+    // is what the listing pages read. Updating only the variants left the
+    // shop and the homepage rendering the old dollar figures live while the
+    // API served rupees from the same database — so this is derived from the
+    // variants rather than restated, and cannot drift from them.
+    const rolled: any = await db.execute(sql.raw(`
+      update products p
+         set min_price = agg.lo,
+             max_price = agg.hi,
+             currency  = agg.cur,
+             updated_at = now()
+        from (select product_id, min(price) lo, max(price) hi, min(currency) cur
+                from product_variants group by product_id) agg
+       where agg.product_id = p.id
+    `));
+
+    const left: any = await db.execute(sql.raw(`
+      select (select count(*)::int from product_variants where currency <> 'INR') as variants,
+             (select count(*)::int from products         where currency <> 'INR') as products
+    `));
+    const n = (left.rows ?? left)[0];
+    console.log(
+      `\n  ${changed} variants repriced, ${rolled.rowCount ?? 0} product summaries rolled up.` +
+        `\n  Still not INR — variants: ${n.variants}, products: ${n.products}`
+    );
+    if (n.variants > 0 || n.products > 0) {
+      throw new Error('Something is still priced in dollars.');
+    }
   }
 
   await closeDb();
