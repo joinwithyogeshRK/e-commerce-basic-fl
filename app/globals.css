@@ -467,6 +467,46 @@
   }
 }
 
+/* The feed row: whichever tile is nearest the centre stands proud.
+
+   `view(inline)` gives each tile a timeline built from its own position in
+   the horizontal scrollport, so the scale is a pure function of where the
+   tile is — not of a measurement taken in JavaScript each frame. The drift
+   only moves `scrollLeft`; this does the rest, which means dragging the row
+   by hand scales identically and the effect survives the loop being paused.
+
+   `contain` is the normalising range: 0% when the tile is fully in view at
+   the leading edge, 100% at the trailing edge. 50% is dead centre, and that
+   is where the peak sits.
+
+   Guarded like every other scroll-driven effect here — without `@supports` a
+   browser that cannot animate this would apply the start frame and leave
+   every tile permanently shrunken. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes feed-centre {
+      from {
+        transform: scale(0.84);
+        opacity: 0.55;
+      }
+      50% {
+        transform: scale(1);
+        opacity: 1;
+      }
+      to {
+        transform: scale(0.84);
+        opacity: 0.55;
+      }
+    }
+
+    .feed-tile {
+      animation: feed-centre linear both;
+      animation-timeline: view(inline);
+      animation-range: contain 0% contain 100%;
+    }
+  }
+}
+
 /* A frosted surface.
 
    Deliberately not inside the reveal guard: this is a static material, not an
