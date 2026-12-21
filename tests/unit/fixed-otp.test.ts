@@ -18,7 +18,7 @@ const TEST = '+917878787878';
 const PAIRS = `${ADMIN}:000000,${TEST}:111111`;
 
 /** Loads `fixedOtpFor` fresh against a given APP_ENV. */
-async function load(appEnv: string, fixed?: string) {
+async function load(appEnv: string, fixed?: string, prod?: string) {
   vi.resetModules();
   process.env.APP_ENV = appEnv;
   process.env.AUTH_SECRET = process.env.AUTH_SECRET ?? 'x'.repeat(48);
@@ -26,6 +26,8 @@ async function load(appEnv: string, fixed?: string) {
   process.env.DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://u:p@localhost:5432/d';
   if (fixed === undefined) delete process.env.DEV_FIXED_OTPS;
   else process.env.DEV_FIXED_OTPS = fixed;
+  if (prod === undefined) delete process.env.PROD_SIGNIN_CODES;
+  else process.env.PROD_SIGNIN_CODES = prod;
   return (await import('@/core/security/otp')).fixedOtpFor;
 }
 
@@ -95,5 +97,59 @@ describe('anything unclear falls back to a random code', () => {
     const fixedOtpFor = await load('local', ` ${ADMIN} : 000000 ,  ${TEST} : 111111 `);
     expect(fixedOtpFor(ADMIN)).toBe('000000');
     expect(fixedOtpFor(TEST)).toBe('111111');
+  });
+});
+
+/**
+ * The production break-glass.
+ *
+ * Deliberately a different variable from the development one, so that
+ * copying a dev value into a live deployment cannot put a guessable code on
+ * a public store.
+ */
+describe('the production break-glass', () => {
+  const STRONG = '486886';
+
+  it('lets an allowlisted number sign in with a strong code', async () => {
+    const fixedOtpFor = await load('production', undefined, `${ADMIN}:${STRONG}`);
+    expect(fixedOtpFor(ADMIN)).toBe(STRONG);
+  });
+
+  it('REFUSES a weak code in production', async () => {
+    // The whole argument for allowing a standing code rests on the search
+    // space being a million. It collapses for a code anyone tries first, so
+    // this must refuse rather than merely discourage.
+    for (const weak of ['000000', '111111', '123456', '654321', '999999']) {
+      const fixedOtpFor = await load('production', undefined, `${ADMIN}:${weak}`);
+      expect(fixedOtpFor(ADMIN)).toBeNull();
+    }
+  });
+
+  it('refuses a weak code without discarding a good one beside it', async () => {
+    const fixedOtpFor = await load(
+      'production',
+      undefined,
+      `${ADMIN}:000000,${TEST}:${STRONG}`
+    );
+    expect(fixedOtpFor(ADMIN)).toBeNull();
+    expect(fixedOtpFor(TEST)).toBe(STRONG);
+  });
+
+  it('still only matches a listed number', async () => {
+    const fixedOtpFor = await load('production', undefined, `${ADMIN}:${STRONG}`);
+    expect(fixedOtpFor(TEST)).toBeNull();
+    expect(fixedOtpFor('+919999999999')).toBeNull();
+  });
+
+  it('is ignored outside production, where the dev variable rules', async () => {
+    // Otherwise a production code would quietly become the development one
+    // too, and the two environments would stop being distinguishable.
+    const fixedOtpFor = await load('local', undefined, `${ADMIN}:${STRONG}`);
+    expect(fixedOtpFor(ADMIN)).toBeNull();
+  });
+
+  it('does not read the development variable in production', async () => {
+    const fixedOtpFor = await load('production', `${ADMIN}:${STRONG}`, undefined);
+    expect(fixedOtpFor(ADMIN)).toBeNull();
   });
 });

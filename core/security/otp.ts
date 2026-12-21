@@ -1,6 +1,7 @@
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { isProduction } from '../config/env';
 import { requireAuthSecret } from '../config/env';
+import { log } from '../observability/context';
 
 /**
  * One-time passcode primitives.
@@ -40,29 +41,43 @@ export function generateOtp(length = OTP_LENGTH): string {
 }
 
 /**
- * A fixed development code for one number, or null.
+ * A fixed sign-in code for one allowlisted number, or null.
  *
- * ── Why this is allowed to exist at all ────────────────────────────────────
- * Real SMS to Indian numbers needs DLT registration, which takes days. Until
- * it clears there is no way to receive a code, so development needs a
- * predictable way back in.
+ * ── Why this exists ────────────────────────────────────────────────────────
+ * Real SMS to Indian numbers needs DLT registration, which runs for days.
+ * Until it clears nobody can receive a code at all, so both development and
+ * the live deployment need a way in for a known number.
  *
- * ── Why it can never reach production ──────────────────────────────────────
- * The gate is the first line and it is on `APP_ENV`, not on whether the
- * variable happens to be set. A constant code on a public storefront is not a
- * weakened check, it is the absence of one: anyone could type the owner's
- * number, enter the code and reach the admin. Note that the two codes this
- * was built for, `000000` and `111111`, are both in `WEAK_CODES` above —
- * codes this module refuses to generate precisely because they are guessed
- * first.
+ * ── Two variables, deliberately ────────────────────────────────────────────
+ * `DEV_FIXED_OTPS` is read only outside production and may hold anything.
+ * `PROD_SIGNIN_CODES` is the break-glass for a live deployment and is held
+ * to a stricter rule below. One shared variable would make it a single
+ * careless copy between environments to put `000000` on a public store.
+ *
+ * ── What still protects the production path ────────────────────────────────
+ * The code becomes a standing password for that number rather than a
+ * one-time code, so the usual protection — it expires in five minutes — no
+ * longer applies. What does still apply is the search space: six digits is a
+ * million, the attempt ceiling is five per challenge, and verification is
+ * capped at ten per fifteen minutes per number. Guessing is hopeless at that
+ * rate.
+ *
+ * That argument collapses completely for a code anybody tries first, which
+ * is why `WEAK_CODES` is enforced here in production rather than merely
+ * avoided. `000000` is on that list.
+ *
+ * Note also what this does NOT change: `devCode` is still withheld in
+ * production, so the code is never returned to a browser, and the mock SMS
+ * adapter still refuses. This is one allowlisted number with a shared
+ * secret, not an open door.
  *
  * Returning null falls through to a real random code, so a missing or
  * malformed entry degrades to normal behaviour rather than to a fixed one.
  */
 export function fixedOtpFor(phoneE164: string): string | null {
-  if (isProduction) return null;
-
-  const configured = process.env.DEV_FIXED_OTPS;
+  const configured = isProduction
+    ? process.env.PROD_SIGNIN_CODES
+    : process.env.DEV_FIXED_OTPS;
   if (!configured) return null;
 
   for (const pair of configured.split(',')) {
@@ -72,6 +87,19 @@ export function fixedOtpFor(phoneE164: string): string | null {
     // A fixed code still has to be the shape the verifier expects, or it
     // would be accepted here and rejected at the comparison.
     if (!new RegExp(`^\\d{${OTP_LENGTH}}$`).test(code)) continue;
+
+    if (isProduction && WEAK_CODES.has(code)) {
+      log().error('otp.prod_signin_code_rejected_as_weak', {
+        phone: maskPhone(phoneE164),
+      });
+      continue;
+    }
+
+    if (isProduction) {
+      // Loud on purpose: every use of this path should be explainable.
+      log().warn('otp.prod_signin_code_used', { phone: maskPhone(phoneE164) });
+    }
+
     return code;
   }
 
