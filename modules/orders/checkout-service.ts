@@ -16,6 +16,7 @@ import { productImages, productVariants, products } from '@/modules/catalog/sche
 import { inventory } from '@/modules/inventory/schema';
 import { availableSql } from '@/modules/inventory/availability';
 import { cartItems, carts } from '@/modules/cart/schema';
+import { bundleDiscountFor, readBundleOffer, tierFor } from '@/modules/platform/bundle-offer';
 import { getAddress } from '@/modules/identity/address-service';
 import { withTransaction } from '@/core/db/transaction';
 import { withTransactionalIdempotency } from '@/core/http/idempotency';
@@ -96,6 +97,21 @@ export type CheckoutQuote = {
   shippingTotal: Minor;
   taxTotal: Minor;
   grandTotal: Minor;
+  /**
+   * The quantity-break offer, as it stands for this bag.
+   *
+   * `applied` is what the bag has already earned; `nextTier` is what one
+   * more unit would earn. Both are needed by the "add 1 more" prompt, and
+   * both are computed from the same tiers the totals used — the prompt
+   * cannot promise a saving the totals would not give.
+   */
+  bundle: {
+    label: string;
+    units: number;
+    discount: Minor;
+    appliedQuantity: number | null;
+    nextTier: { quantity: number; unitsAway: number } | null;
+  } | null;
   policy: CheckoutPolicy;
   /**
    * Delivery, when the policy is `courier`.
@@ -354,7 +370,17 @@ export function computeTotals(
    * their history. Nothing here can conjure a discount — if no coupon is
    * supplied the customer pays full price.
    */
-  applied?: { discount: Minor; freeShipping: boolean }
+  applied?: { discount: Minor; freeShipping: boolean },
+  /**
+   * The quantity-break discount this bag has already earned.
+   *
+   * Passed in for the same reason the coupon is: this function is pure, and
+   * reading the offer is a database call. It is additive with a coupon —
+   * a customer who qualifies for "any 3" and also holds a code gets both,
+   * because nothing in either says otherwise, and the pair is clamped to
+   * the value of the goods below.
+   */
+  bundleDiscount: Minor = zero
 ): OrderTotals {
   requireConfiguredCheckout(policy);
   assertOneCurrency(lines);
@@ -364,9 +390,11 @@ export function computeTotals(
   // Never more than the goods are worth. `discountFor` already clamps this,
   // and it is clamped again here because the two could drift and an order
   // with a negative subtotal is a refund nobody authorised.
-  const goodsDiscount = applied
-    ? (Math.min(Number(applied.discount), Number(subtotal)) as Minor)
-    : zero;
+  const couponDiscount = applied ? Number(applied.discount) : 0;
+  const goodsDiscount = Math.min(
+    couponDiscount + Number(bundleDiscount),
+    Number(subtotal)
+  ) as Minor;
 
   // `courier` means "a real courier quotes this" and must have been resolved
   // to an amount by now. Falling through to zero here would charge nothing
@@ -465,6 +493,17 @@ export async function quoteCheckout(
   // message, not an error — the customer keeps their bag and their quote.
   const bagSubtotal =
     currencyAgreed && lines.length > 0 ? add(...lines.map((l) => l.lineSubtotal)) : zero;
+  /**
+   * The bundle is read here, not inside `computeTotals`, because that
+   * function is pure — and read for every quote, because whether the bag
+   * qualifies changes as lines are added and removed.
+   */
+  const offer = await readBundleOffer(db);
+  const bundle = bundleDiscountFor(
+    lines.map((l) => ({ unitPrice: l.unitPrice, quantity: l.quantity })),
+    offer
+  );
+
   const coupon = options.couponCode
     ? await validateCoupon(
         {
@@ -484,7 +523,8 @@ export async function quoteCheckout(
           pricedPolicy,
           coupon?.accepted
             ? { discount: coupon.discount, freeShipping: coupon.freeShipping }
-            : undefined
+            : undefined,
+          bundle.discount as Minor
         )
       : {
           subtotal:
@@ -497,6 +537,21 @@ export async function quoteCheckout(
           grandTotal: zero,
         };
 
+  /**
+   * What one more unit would earn.
+   *
+   * Read from the same tier list, so the prompt and the totals cannot
+   * disagree. Null once the top tier is reached — there is nothing left to
+   * promise, and an "add one more" that saves nothing is a lie.
+   */
+  const nextTier = (() => {
+    if (!offer) return null;
+    const upcoming = offer.tiers.find((t) => t.quantity > bundle.units);
+    return upcoming
+      ? { quantity: upcoming.quantity, unitsAway: upcoming.quantity - bundle.units }
+      : null;
+  })();
+
   const blocking = issues.filter((i) => i.reason !== 'price_changed');
 
   return {
@@ -507,6 +562,15 @@ export async function quoteCheckout(
     // turned into a blocking issue above, which makes `placeable` false.
     currency: lines[0]?.currency ?? cart.currency,
     ...totals,
+    bundle: offer
+      ? {
+          label: offer.label,
+          units: bundle.units,
+          discount: bundle.discount as Minor,
+          appliedQuantity: bundle.tier?.quantity ?? null,
+          nextTier,
+        }
+      : null,
     policy,
     placeable:
       policy.configured &&
@@ -569,6 +633,23 @@ export function serializeQuote(quote: CheckoutQuote) {
         // unconfigured total as zero if there is no number to render.
         null,
     checkoutConfigured: quote.policy.configured,
+    /**
+     * The quantity-break offer as it stands for this bag.
+     *
+     * Serialised even when totals are withheld: "you are one away from 20%
+     * off" is true regardless of whether delivery has been priced yet, and
+     * it is the prompt that makes the offer worth running.
+     */
+    bundle:
+      quote.bundle === null
+        ? null
+        : {
+            label: quote.bundle.label,
+            units: quote.bundle.units,
+            discount: toNumericString(quote.bundle.discount),
+            appliedQuantity: quote.bundle.appliedQuantity,
+            nextTier: quote.bundle.nextTier,
+          },
     coupon:
       quote.coupon === null
         ? null

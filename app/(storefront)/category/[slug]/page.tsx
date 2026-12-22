@@ -50,6 +50,7 @@ export default async function CategoryPage({
       total={data.total}
       stock={data.stock}
       priceBounds={data.priceBounds}
+      bundle={data.bundle}
       nextCursor={data.nextCursor}
       lockedFilter="category"
     />

@@ -6,6 +6,11 @@ import {
   resolveCheckoutPolicy,
 } from '@/modules/platform/store-settings';
 import CheckoutPolicyForm from '@/components/admin/CheckoutPolicyForm';
+import BundleOfferForm from '@/components/admin/BundleOfferForm';
+import { getDb } from '@/core/db/client';
+import { eq } from 'drizzle-orm';
+import { storeSettings } from '@/modules/platform/schema';
+import { BUNDLE_OFFER_KEY, bundleOfferSchema } from '@/modules/platform/bundle-offer';
 import { readRazorpayConfig } from '@/modules/payments/razorpay';
 import { readShiprocketConfig } from '@/modules/shipping/shiprocket';
 import { PARCEL_DEFAULTS } from '@/modules/shipping/shipping-service';
@@ -26,10 +31,20 @@ export const dynamic = 'force-dynamic';
 export default async function AdminSettingsPage() {
   await requirePermissionPage(PERMISSIONS.SETTINGS_WRITE, '/admin/settings');
 
-  const [policy, override] = await Promise.all([
+  const [policy, override, bundleRow] = await Promise.all([
     resolveCheckoutPolicy(),
     readCheckoutPolicyOverride(),
+    // Read raw, not through `readBundleOffer` — that hides an offer which
+    // is disabled or out of window, which is exactly the one an operator
+    // has come here to edit.
+    getDb()
+      .select({ value: storeSettings.value })
+      .from(storeSettings)
+      .where(eq(storeSettings.key, BUNDLE_OFFER_KEY))
+      .limit(1),
   ]);
+
+  const storedBundle = bundleRow[0] ? bundleOfferSchema.safeParse(bundleRow[0].value) : null;
   const razorpay = readRazorpayConfig();
   const shiprocket = readShiprocketConfig();
   const env = process.env;
@@ -243,6 +258,7 @@ export default async function AdminSettingsPage() {
         fromEnvironment={override === null}
         currency={process.env.STORE_CURRENCY ?? 'INR'}
       />
+      <BundleOfferForm initial={storedBundle?.success ? storedBundle.data : null} />
       <SettingsView groups={groups} />
     </div>
   );

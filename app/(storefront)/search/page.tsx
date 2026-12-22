@@ -46,6 +46,7 @@ export default async function SearchPage({
       total={data.total}
       stock={data.stock}
       priceBounds={data.priceBounds}
+      bundle={data.bundle}
       nextCursor={data.nextCursor}
     />
   );

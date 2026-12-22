@@ -9,6 +9,7 @@ import { useCart } from '@/components/cart/CartProvider';
 import { features } from '@/lib/site';
 import Stars from '@/components/shop/Stars';
 import CardChooser from '@/components/shop/CardChooser';
+import { unitPriceUnder, type BundleTier } from '@/modules/platform/bundle-offer-math';
 import {
   initialSelection,
   resolveVariant,
@@ -59,9 +60,19 @@ const major = (v: number | string | null): number | null =>
 export default function ProductCard({
   product,
   priority = false,
+  bundleTier,
 }: {
   product: ProductCardData;
   priority?: boolean;
+  /**
+   * The offer's top tier, when one is running.
+   *
+   * Passed down rather than read here so the badge is computed from this
+   * product's own price — "₹959 each in any 3" is a different number on
+   * every card, and a single banner figure stamped on all of them would be
+   * wrong on most.
+   */
+  bundleTier?: BundleTier | null;
 }) {
   /**
    * Which of the card's images is showing.
@@ -308,6 +319,27 @@ export default function ProductCard({
         {/* The colours it comes in. Shown only when there is a choice to
             make — a single dot beside a product that comes one way is
             decoration pretending to be information. */}
+        {/* What this specific product costs under the offer. Only shown
+            when the offer actually reduces it — a tier with a flat price
+            above this item's price is clamped to no saving, and a badge
+            announcing a saving of zero would be worse than none. */}
+        {bundleTier &&
+          product.inStock !== false &&
+          min !== null &&
+          (() => {
+            const list = Math.round(min * 100);
+            const each = unitPriceUnder(bundleTier, list);
+            if (each >= list) return null;
+            return (
+              <p className="mt-2.5 inline-flex items-center gap-1.5 rounded-sm border border-line-bright px-2 py-1">
+                <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-red" />
+                <span className="font-display text-[11.5px] font-bold text-ink-bright">
+                  {money(each / 100, product.currency)} each in any {bundleTier.quantity}
+                </span>
+              </p>
+            );
+          })()}
+
         {(product.swatchHexes?.length ?? 0) > 1 && (
           <ul className="mt-2.5 flex items-center gap-1.5" aria-label="Available colours">
             {product.swatchHexes!.slice(0, 5).map((hex) => (

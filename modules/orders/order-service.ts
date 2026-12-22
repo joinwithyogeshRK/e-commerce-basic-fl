@@ -23,6 +23,7 @@ import {
 } from './checkout-config';
 import type { Tx } from '@/core/db/client';
 import { resolveCheckoutPolicy } from '@/modules/platform/store-settings';
+import { bundleDiscountFor, readBundleOffer } from '@/modules/platform/bundle-offer';
 
 /**
  * Order placement.
@@ -238,10 +239,27 @@ export async function placeOrder(input: PlaceOrderInput, tx: Tx): Promise<Placed
     throw AppError.validation(coupon.message);
   }
 
+  /**
+   * The bundle is recomputed here rather than carried from the quote.
+   *
+   * A quote is a read; this is the write that charges someone. If the offer
+   * ended between the two, the quote's number is stale, and honouring a
+   * stale discount is the same class of mistake as honouring a stale price
+   * — which is why the lines above are re-read too. Recomputing inside the
+   * transaction means the discount applied is the offer that is live at the
+   * moment the order exists.
+   */
+  const offer = await readBundleOffer(tx);
+  const bundle = bundleDiscountFor(
+    lines.map((l) => ({ unitPrice: l.unitPrice, quantity: l.quantity })),
+    offer
+  );
+
   const totals = computeTotals(
     lines,
     policy,
-    coupon?.accepted ? { discount: coupon.discount, freeShipping: coupon.freeShipping } : undefined
+    coupon?.accepted ? { discount: coupon.discount, freeShipping: coupon.freeShipping } : undefined,
+    bundle.discount as Minor
   );
 
   // Claimed inside this transaction, so an order that rolls back does not

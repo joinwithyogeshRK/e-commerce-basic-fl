@@ -771,6 +771,32 @@ export async function facetCounts(
   };
 }
 
+/**
+ * The commonest price in the catalogue, in minor units.
+ *
+ * Used only to illustrate a bundle offer's tiers. The modal price rather
+ * than the mean or the midpoint, because the illustration should look like
+ * a product someone will actually see — the mean of a ₹299 sock and a
+ * ₹6,999 coat is a price nothing is sold at.
+ *
+ * Null for an empty catalogue, and the banner then does not render; it will
+ * not invent a price to illustrate with.
+ */
+export async function commonestPrice(exec: Executor = db()): Promise<Minor | null> {
+  const d = exec as ReturnType<typeof getDb>;
+  const rows = await d.execute<{ p: string; n: number }>(sql`
+    select ${products.minPrice}::text as p, count(*)::int as n
+    from ${products}
+    where ${liveProduct()} and ${products.minPrice} is not null
+    group by 1
+    order by n desc, p asc
+    limit 1
+  `);
+  const list = Array.isArray(rows) ? rows : ((rows as { rows: { p: string }[] }).rows ?? []);
+  const top = list[0] as { p: string } | undefined;
+  return top ? (Math.round(Number(top.p) * 100) as Minor) : null;
+}
+
 export async function listProducts(
   query: ProductListQuery,
   exec: Executor = db()

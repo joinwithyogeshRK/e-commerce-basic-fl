@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import ProductCard, { type ProductCardData } from '@/components/shop/ProductCard';
+import type { BundleTier } from '@/modules/platform/bundle-offer-math';
 
 /**
  * The rest of the grid, fetched as the reader reaches the bottom.
@@ -107,6 +108,7 @@ export default function LoadMore({
   total,
   shown,
   gridClassName,
+  bundleTier,
 }: {
   initialCursor: string | null;
   /** The listing query as a query string, without any cursor. */
@@ -115,6 +117,8 @@ export default function LoadMore({
   shown: number;
   /** The listing's own column classes, so appended rows line up with it. */
   gridClassName: string;
+  /** The offer's top tier, so appended cards carry the badge too. */
+  bundleTier?: BundleTier | null;
 }) {
   const [cursor, setCursor] = useState(initialCursor);
   const [items, setItems] = useState<ProductCardData[]>([]);
@@ -174,7 +178,7 @@ export default function LoadMore({
       {items.length > 0 && (
         <div className={`reveal-grid mt-7 ${gridClassName}`}>
           {items.map((p) => (
-            <ProductCard key={p.id} product={p} />
+            <ProductCard key={p.id} product={p} bundleTier={bundleTier} />
           ))}
         </div>
       )}

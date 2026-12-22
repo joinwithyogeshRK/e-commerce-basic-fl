@@ -6,6 +6,8 @@ import { SlidersHorizontal, X } from 'lucide-react';
 import ProductCard, { type ProductCardData } from '@/components/shop/ProductCard';
 import LoadMore from '@/components/shop/LoadMore';
 import PriceRange from '@/components/shop/PriceRange';
+import BundleBanner from '@/components/shop/BundleBanner';
+import type { BundleOffer } from '@/modules/platform/bundle-offer-math';
 import type { FilterNode } from '@/modules/catalog/page-data';
 
 export type ShopViewProps = {
@@ -20,6 +22,8 @@ export type ShopViewProps = {
   stock?: { inStock: number; outOfStock: number };
   /** Catalogue price bounds in minor units, for the slider's track. */
   priceBounds?: { floor: number; ceiling: number };
+  /** The live quantity-break offer, if one is configured and in window. */
+  bundle?: { offer: BundleOffer; referencePrice: number } | null;
   /** Keyset cursor for the next page, when there is one. */
   nextCursor?: string | null;
   /** Omitted on pages whose category/collection is fixed by the route. */
@@ -89,6 +93,7 @@ export default function ShopView({
   total,
   stock,
   priceBounds,
+  bundle,
   nextCursor,
   lockedFilter,
 }: ShopViewProps) {
@@ -202,6 +207,9 @@ export default function ShopView({
   const gridClass = `grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:gap-x-5 ${
     panel ? 'xl:grid-cols-4' : 'lg:grid-cols-4 xl:grid-cols-5'
   }`;
+
+  /** The best tier on offer, which is what a card advertises. */
+  const topTier = bundle ? (bundle.offer.tiers[bundle.offer.tiers.length - 1] ?? null) : null;
 
   const filters = (
     <div className="space-y-9">
@@ -329,6 +337,18 @@ export default function ShopView({
         </div>
       </header>
 
+      {/* The offer sits between the page title and the grid, where the
+          design puts it: after the customer knows what they are looking at,
+          before they start choosing. Absent entirely when no offer is
+          configured — there is no placeholder. */}
+      {bundle && (
+        <BundleBanner
+          offer={bundle.offer}
+          referencePrice={bundle.referencePrice}
+          currency={products[0]?.currency ?? 'INR'}
+        />
+      )}
+
       <div className="shell py-8 lg:py-10">
         {/* Control row: filter toggle left, count and sort right. */}
         <div className="mb-8 flex flex-wrap items-center gap-4">
@@ -413,7 +433,12 @@ export default function ShopView({
               <>
                 <div className={`reveal-grid ${gridClass}`}>
                   {products.map((p, i) => (
-                    <ProductCard key={p.id} product={p} priority={i < 4} />
+                    <ProductCard
+                      key={p.id}
+                      product={p}
+                      priority={i < 4}
+                      bundleTier={topTier}
+                    />
                   ))}
                 </div>
 
@@ -428,6 +453,7 @@ export default function ShopView({
                     total={total}
                     shown={products.length}
                     gridClassName={gridClass}
+                    bundleTier={topTier}
                   />
                 )}
               </>

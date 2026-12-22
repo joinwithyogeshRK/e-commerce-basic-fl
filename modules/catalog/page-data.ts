@@ -1,10 +1,12 @@
 import {
+  commonestPrice,
   facetCounts,
   listActiveCollections,
   getCategoryTree,
   listProducts,
   type ProductCard,
 } from './repository';
+import { readBundleOffer, type BundleOffer } from '@/modules/platform/bundle-offer';
 import { unstable_cache } from 'next/cache';
 import { CACHE_TAGS } from './cache';
 import { searchProducts } from './search-service';
@@ -57,6 +59,8 @@ export type ShopData = {
   stock: { inStock: number; outOfStock: number };
   /** The catalogue's own cheapest and dearest, in minor units. */
   priceBounds: { floor: number; ceiling: number };
+  /** The live bundle offer, and a real price to illustrate it with. */
+  bundle: { offer: BundleOffer; referencePrice: number } | null;
   nextCursor: string | null;
 };
 
@@ -91,8 +95,21 @@ const cachedCollections = unstable_cache(listActiveCollections, ['catalog:collec
   revalidate: 300,
 });
 
+/**
+ * The offer, paired with a price to illustrate it.
+ *
+ * Both or neither: a banner with no price to show cannot describe its own
+ * tiers, so an empty catalogue hides it rather than rendering a card
+ * reading "₹0 each".
+ */
+async function loadBundle(): Promise<{ offer: BundleOffer; referencePrice: number } | null> {
+  const [offer, reference] = await Promise.all([readBundleOffer(), commonestPrice()]);
+  if (!offer || reference === null) return null;
+  return { offer, referencePrice: Number(reference) };
+}
+
 export async function loadShopData(query: ProductListQuery): Promise<ShopData> {
-  const [listing, tree, cols, facets] = await Promise.all([
+  const [listing, tree, cols, facets, bundle] = await Promise.all([
     listProducts(query),
     cachedCategoryTree(),
     cachedCollections(),
@@ -101,10 +118,12 @@ export async function loadShopData(query: ProductListQuery): Promise<ShopData> {
     // grid — "Women 10" beside a single men's overshirt — and clicking the
     // 10 returned nothing.
     facetCounts(query),
+    loadBundle(),
   ]);
 
   return {
     products: listing.items,
+    bundle,
     categories: toFilterNodes(tree).map((c: FilterNode) => ({
       ...c,
       productCount: facets.categories[c.slug] ?? 0,
@@ -126,15 +145,17 @@ export async function loadShopData(query: ProductListQuery): Promise<ShopData> {
 export async function loadSearchData(
   query: ProductListQuery
 ): Promise<ShopData & { strategy: string }> {
-  const [result, tree, cols, facets] = await Promise.all([
+  const [result, tree, cols, facets, bundle] = await Promise.all([
     searchProducts(query),
     cachedCategoryTree(),
     cachedCollections(),
     facetCounts(query),
+    loadBundle(),
   ]);
 
   return {
     products: result.items,
+    bundle,
     categories: toFilterNodes(tree).map((c: FilterNode) => ({
       ...c,
       productCount: facets.categories[c.slug] ?? 0,
