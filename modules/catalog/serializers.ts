@@ -33,6 +33,26 @@ export function serializeProductCard(p: ProductCard) {
       onSale: p.onSale,
     },
     image: p.primaryImageUrl ? { url: p.primaryImageUrl, alt: p.primaryImageAlt } : null,
+    /**
+     * The hover frame, the colours and the sizes.
+     *
+     * These were omitted when the endpoint only fed "related products". It
+     * now also feeds the appended pages of the listing grid, and a card that
+     * arrives on scroll sits in the same row as one rendered on the server —
+     * so withholding them did not make the payload lean, it made the later
+     * rows quietly less capable than the earlier ones.
+     */
+    hoverImage: p.secondaryImageUrl,
+    swatches: p.swatchHexes,
+    variants: p.variants.map((v) => ({
+      id: v.id,
+      sku: v.sku,
+      price: money(v.price as Minor),
+      compareAt: money(v.compareAtPrice as Minor | null),
+      currency: v.currency,
+      options: v.options,
+      isActive: v.isActive,
+    })),
     createdAt: p.createdAt.toISOString(),
   };
 }

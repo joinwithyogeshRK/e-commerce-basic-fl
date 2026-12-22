@@ -64,6 +64,17 @@ export async function searchProducts(
  * `%` uses the GIN trigram index; `similarity()` in the ORDER BY does not,
  * but it only ranks the already-narrowed candidate set.
  */
+/** The JSON shape the aggregate above produces; money as numeric text. */
+type RawFuzzyVariant = {
+  id: string;
+  sku: string;
+  price: string;
+  compareAtPrice: string | null;
+  currency: string;
+  options: Record<string, string> | null;
+  isActive: boolean;
+};
+
 async function fuzzySearch(
   term: string,
   limit: number,
@@ -84,6 +95,13 @@ async function fuzzySearch(
       (select min(v.compare_at_price) from product_variants v
         where v.product_id = p.id and v.is_active = true and v.deleted_at is null
           and v.compare_at_price is not null) as "compareAtPrice",
+      (select coalesce(json_agg(json_build_object(
+          'id', v.id, 'sku', v.sku, 'price', v.price,
+          'compareAtPrice', v.compare_at_price, 'currency', v.currency,
+          'options', v.options, 'isActive', v.is_active
+        ) order by v.position asc, v.id asc), '[]'::json)
+       from product_variants v
+       where v.product_id = p.id and v.is_active = true and v.deleted_at is null) as "variants",
       similarity(p.title, ${term}) as score
     from products p
     where p.status = 'active' and p.deleted_at is null
@@ -113,6 +131,20 @@ async function fuzzySearch(
     // the card falls back to a single still rather than half-swapping.
     secondaryImageUrl: null,
     swatchHexes: [],
+    // The chooser, on the other hand, is carried: a fuzzy result is still a
+    // product someone may want to buy from the grid, and a card that cannot
+    // be added to a bag because the search spelling was approximate would be
+    // a strange thing to ship.
+    variants: ((r.variants as RawFuzzyVariant[] | null) ?? []).map((v) => ({
+      id: v.id,
+      sku: v.sku,
+      price: Math.round(Number(v.price) * 100),
+      compareAtPrice:
+        v.compareAtPrice == null ? null : Math.round(Number(v.compareAtPrice) * 100),
+      currency: v.currency,
+      options: v.options ?? {},
+      isActive: v.isActive,
+    })),
     primaryImageAlt: (r.primaryImageAlt as string | null) ?? null,
     createdAt: new Date(r.createdAt as string),
   }));

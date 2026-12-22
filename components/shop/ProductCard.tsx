@@ -2,13 +2,19 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { useState } from 'react';
-import { Plus, X } from 'lucide-react';
-import { api } from '@/lib/api';
+import { useMemo, useState } from 'react';
+import { ChevronRight, Plus } from 'lucide-react';
 import { discountPercent, money, priceRange } from '@/lib/format';
 import { useCart } from '@/components/cart/CartProvider';
 import { features } from '@/lib/site';
 import Stars from '@/components/shop/Stars';
+import CardChooser from '@/components/shop/CardChooser';
+import {
+  initialSelection,
+  resolveVariant,
+  type SelectableVariant,
+  type Selection,
+} from '@/modules/catalog/variant-options';
 
 /** The listing shape the catalogue returns. Mirrors `ProductCard` in
  *  `modules/catalog/repository.ts` — the DB row, not a view model. */
@@ -30,15 +36,13 @@ export type ProductCardData = {
   /** Distinct colours, as hex. Empty for a product that comes one way. */
   swatchHexes?: string[];
   rating?: { average: number; count: number } | null;
-};
-
-type Variant = {
-  id: string;
-  title: string;
-  sku: string;
-  price: string;
-  isActive: boolean;
-  options: Record<string, string>;
+  /**
+   * Every buyable variant, so the hover chooser costs no request.
+   *
+   * Optional only because a few callers build a card by hand; those get a
+   * plain card with no chooser rather than a chooser that cannot resolve.
+   */
+  variants?: SelectableVariant[];
 };
 
 /**
@@ -57,7 +61,6 @@ export default function ProductCard({
   product: ProductCardData;
   priority?: boolean;
 }) {
-  const [quickAdd, setQuickAdd] = useState(false);
   /**
    * Which of the card's images is showing.
    *
@@ -68,45 +71,67 @@ export default function ProductCard({
    * lonely dot that does nothing.
    */
   const [frame, setFrame] = useState(0);
-  const [variants, setVariants] = useState<Variant[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const { add, busy } = useCart();
-
-  const min = major(product.minPrice);
-  const max = major(product.maxPrice);
-  const compareAt = major(product.compareAtPrice);
-  const off = min !== null ? discountPercent(min, compareAt) : null;
 
   /**
-   * Quick-add needs a variant id, and the listing payload carries none —
-   * deliberately, so the grid stays small. One request on intent is cheaper
-   * than shipping every variant of every card on every listing.
+   * Opens the chooser without a pointer.
+   *
+   * Hover is the desktop affordance; on a touch screen there is no hover at
+   * all, and a chooser that only ever appeared under a mouse would leave the
+   * sizes unreachable on a phone. `+` opens it instead, and one panel serves
+   * both.
    */
-  async function openQuickAdd(e: React.MouseEvent) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  const variants = useMemo(
+    () => (product.variants ?? []).filter((v) => v.isActive),
+    [product.variants]
+  );
+  const [selection, setSelection] = useState<Selection>(() => initialSelection(variants));
+  const { add, busy } = useCart();
+
+  /** The one variant the current selection identifies, if it identifies one. */
+  const chosen = useMemo(() => resolveVariant(variants, selection), [variants, selection]);
+
+  /**
+   * Price follows the selection.
+   *
+   * A variant may be priced differently from its siblings, so once a shopper
+   * has narrowed the card to one, the card shows that variant's own price
+   * rather than the product's range. Until then it shows the range, because
+   * a range is the honest answer to "what does this cost".
+   *
+   * Every size of a given product is currently priced the same in this
+   * catalogue, so this usually changes nothing on screen. It changes the
+   * moment an administrator prices one differently, which is the point.
+   */
+  const min = chosen ? chosen.price / 100 : major(product.minPrice);
+  const max = chosen ? chosen.price / 100 : major(product.maxPrice);
+  const compareAt = chosen ? major(chosen.compareAtPrice) : major(product.compareAtPrice);
+  const off = min !== null ? discountPercent(min, compareAt) : null;
+
+  const frames = product.secondaryImageUrl ? 2 : 1;
+
+  async function quickAdd(e: React.MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
-    setQuickAdd(true);
-    if (variants) return;
-    setLoading(true);
-    try {
-      const data = await api.get<{ product: { variants: Variant[] } }>(
-        `/catalog/products/${product.slug}`
-      );
-      setVariants(data.product.variants.filter((v) => v.isActive));
-    } catch {
-      setVariants([]);
-    } finally {
-      setLoading(false);
+    if (!chosen) {
+      // Nothing to add yet. Open the chooser rather than fail silently.
+      setOpen(true);
+      setNote(variants.length > 0 ? 'Choose an option first' : null);
+      return;
+    }
+    const ok = await add(chosen.id, 1, product.title);
+    if (ok) {
+      setOpen(false);
+      setNote(null);
     }
   }
 
-  async function addVariant(v: Variant) {
-    const ok = await add(v.id, 1, product.title);
-    if (ok) setQuickAdd(false);
+  function pick(key: string, value: string) {
+    setSelection((prev) => ({ ...prev, [key]: value }));
+    setNote(null);
   }
-
-  /** A variant's human label: its option values, or its own title. */
-  const labelOf = (v: Variant) => Object.values(v.options)[0] ?? v.title ?? v.sku;
 
   return (
     <article className="group relative">
@@ -121,17 +146,13 @@ export default function ProductCard({
                   fill
                   priority={priority}
                   sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                  className={`object-cover transition-all duration-700 ease-silk group-hover:scale-[1.04] ${
-                    product.secondaryImageUrl
-                      ? frame === 1
-                        ? 'opacity-0'
-                        : 'group-hover:opacity-0'
-                      : ''
+                  className={`object-cover transition-opacity duration-700 ease-silk ${
+                    frame === 1 ? 'opacity-0' : 'opacity-100'
                   }`}
                 />
-                {/* The second photograph, cross-faded in underneath. Loaded
-                    lazily and decorative — the first image already carries
-                    the alt text, so announcing it twice adds nothing. */}
+                {/* The second photograph. Decorative — the first image
+                    already carries the alt text, so announcing it twice
+                    adds nothing. */}
                 {product.secondaryImageUrl && (
                   <Image
                     src={product.secondaryImageUrl}
@@ -140,8 +161,8 @@ export default function ProductCard({
                     fill
                     loading="lazy"
                     sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                    className={`object-cover transition-all duration-700 ease-silk group-hover:scale-[1.04] ${
-                      frame === 1 ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    className={`object-cover transition-opacity duration-700 ease-silk ${
+                      frame === 1 ? 'opacity-100' : 'opacity-0'
                     }`}
                   />
                 )}
@@ -157,15 +178,56 @@ export default function ProductCard({
         </Link>
 
         {off !== null && (
-          <span className="flag absolute left-3 top-3 rounded-sm">{off}% off</span>
+          <span className="flag absolute left-3 top-3 z-20 rounded-sm">{off}% off</span>
+        )}
+
+        {/* ── The chooser ──────────────────────────────────────────────
+            Rises over the lower part of the image on hover, on keyboard
+            focus, or when `+` opens it. Translated out of view rather than
+            unmounted so it slides, and inert while hidden so it cannot
+            swallow a click meant for the card beneath. */}
+        {variants.length > 0 && (
+          <div
+            className={[
+              'absolute inset-x-0 bottom-0 z-20 bg-black/80 px-4 pb-10 pt-4 backdrop-blur-md',
+              'transition-[transform,opacity] duration-300 ease-silk',
+              open
+                ? 'translate-y-0 opacity-100'
+                : 'pointer-events-none translate-y-full opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100',
+            ].join(' ')}
+          >
+            <CardChooser variants={variants} selection={selection} onPick={pick} />
+            {note && (
+              <p role="status" className="mt-2.5 font-sans text-[12px] text-amber">
+                {note}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Advance the photograph. Above the chooser, and only present when
+            there is a second frame to advance to. */}
+        {frames > 1 && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setFrame((f) => (f + 1) % frames);
+            }}
+            aria-label={`Next image, ${((frame + 1) % frames) + 1} of ${frames}`}
+            className="absolute right-3 top-1/2 z-30 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity duration-300 ease-silk hover:bg-black/80 focus-visible:opacity-100 group-hover:opacity-100"
+          >
+            <ChevronRight size={18} strokeWidth={2.5} />
+          </button>
         )}
 
         {/* Frame dots. Buttons rather than decoration, so the second image is
             reachable without a pointer — hover alone leaves it unavailable
             on a touch screen and to anyone using a keyboard. */}
-        {product.secondaryImageUrl && (
-          <div className="absolute inset-x-0 bottom-3 z-20 flex justify-center gap-1.5">
-            {[0, 1].map((i) => (
+        {frames > 1 && (
+          <div className="absolute inset-x-0 bottom-3 z-30 flex justify-center gap-1.5">
+            {Array.from({ length: frames }, (_, i) => (
               <button
                 key={i}
                 type="button"
@@ -174,7 +236,7 @@ export default function ProductCard({
                   e.stopPropagation();
                   setFrame(i);
                 }}
-                aria-label={`Show image ${i + 1} of 2`}
+                aria-label={`Show image ${i + 1} of ${frames}`}
                 aria-current={frame === i}
                 className={`h-1.5 rounded-pill transition-all duration-300 ease-silk ${
                   frame === i ? 'w-5 bg-white' : 'w-1.5 bg-white/45 hover:bg-white/75'
@@ -184,60 +246,16 @@ export default function ProductCard({
           </div>
         )}
 
-        {/* Quick add. Sits over the image corner so the grid stays dense. */}
+        {/* Add. Sits over the image corner so the grid stays dense. */}
         <button
           type="button"
-          onClick={openQuickAdd}
-          aria-label={`Add ${product.title} to bag`}
-          className="absolute bottom-3 right-3 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-white text-black opacity-0 shadow-pop transition-all duration-300 ease-silk hover:bg-red hover:text-white focus-visible:opacity-100 group-hover:opacity-100 max-lg:opacity-100"
+          onClick={quickAdd}
+          disabled={busy}
+          aria-label={chosen ? `Add ${product.title} to bag` : `Choose options for ${product.title}`}
+          className="absolute bottom-3 right-3 z-30 flex h-10 w-10 items-center justify-center rounded-full bg-white text-black shadow-pop transition-all duration-300 ease-silk hover:bg-red hover:text-white disabled:opacity-50 max-lg:opacity-100 lg:opacity-0 lg:focus-visible:opacity-100 lg:group-hover:opacity-100"
         >
           <Plus size={18} strokeWidth={2.5} />
         </button>
-
-        {/* Size sheet, revealed over the lower image on intent. */}
-        {quickAdd && (
-          <div className="absolute inset-x-0 bottom-0 z-20 border-t border-line-bright bg-black/92 p-4 backdrop-blur-sm animate-fade-up">
-            <div className="mb-2.5 flex items-center justify-between">
-              <span className="font-sans text-[11px] uppercase tracking-label text-ink-dim">
-                {loading ? 'Loading…' : variants?.length ? 'Choose' : 'Unavailable'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setQuickAdd(false)}
-                aria-label="Close"
-                className="p-0.5 text-ink-dim hover:text-ink-bright"
-              >
-                <X size={14} />
-              </button>
-            </div>
-
-            {loading ? (
-              <div className="flex gap-1.5">
-                {[0, 1, 2].map((i) => (
-                  <span key={i} className="h-9 w-12 animate-pulse bg-surface-3" />
-                ))}
-              </div>
-            ) : variants && variants.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {variants.slice(0, 8).map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => addVariant(v)}
-                    className="min-w-[2.75rem] border border-line-bright px-2.5 py-2 font-display text-[13px] font-bold uppercase text-ink-bright transition-colors hover:border-white hover:bg-white hover:text-black disabled:opacity-40"
-                  >
-                    {labelOf(v)}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <Link href={`/product/${product.slug}`} className="btn-ghost btn-sm w-full">
-                View product
-              </Link>
-            )}
-          </div>
-        )}
       </div>
 
       <div className="pt-3">
@@ -247,10 +265,10 @@ export default function ProductCard({
                 the accessible name.
 
                 It covers the media too, which is why every control sitting
-                over the image carries `z-20`. Without it this span — later
-                in the DOM, same stacking level — paints on top and silently
-                swallows the clicks: the dots and the quick-add button stay
-                visible, and pressing one navigates to the product instead. */}
+                over the image carries a z-index. Without one this span —
+                later in the DOM, same stacking level — paints on top and
+                silently swallows the clicks: the controls stay visible, and
+                pressing one navigates to the product instead. */}
             <span className="absolute inset-0 z-0" aria-hidden />
             {product.title}
           </Link>

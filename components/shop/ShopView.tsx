@@ -99,6 +99,12 @@ export default function ShopView({
     );
   };
 
+  /** Shared by the server-rendered grid and the pages appended to it, so a
+   *  row that arrives on scroll lines up with the rows above it. */
+  const gridClass = `grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:gap-x-5 ${
+    panel ? 'xl:grid-cols-4' : 'lg:grid-cols-4 xl:grid-cols-5'
+  }`;
+
   const filters = (
     <div className="space-y-8">
       {lockedFilter !== 'category' && categories.length > 0 && (
@@ -180,13 +186,20 @@ export default function ShopView({
       <div className="shell py-8 lg:py-10">
         {/* Control row: filter toggle left, count and sort right. */}
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+          {/* One button, two behaviours, because the rail and the sheet are
+              two presentations of the same thing. On a wide screen it folds
+              the rail in and out beside the grid; on a narrow one there is
+              no room beside the grid, so it opens the sheet instead. Both
+              read from `panel`, so the label is never wrong. */}
           <button
             type="button"
-            onClick={() => setPanel(true)}
+            onClick={() => setPanel((v) => !v)}
+            aria-expanded={panel}
+            aria-controls="shop-filters"
             className="pill"
           >
             <SlidersHorizontal size={15} strokeWidth={2} />
-            Show filters
+            {panel ? 'Hide filters' : 'Show filters'}
             {activeCount > 0 && (
               <span className="ml-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red px-1 text-[11px] text-white">
                 {activeCount}
@@ -230,8 +243,14 @@ export default function ShopView({
           </label>
         </div>
 
-        <div className="lg:grid lg:grid-cols-[220px_1fr] lg:gap-10">
-          <aside className="hidden lg:block">
+        {/* The rail is folded away by default.
+            It used to be permanently open on any wide screen, which made the
+            listing page read as though it had a navigation sidebar and left
+            "Show filters" doing nothing at all above it — the button only
+            ever opened the small-screen sheet. Now the rail is what the
+            button controls, and the grid takes the full width without it. */}
+        <div className={panel ? 'lg:grid lg:grid-cols-[230px_1fr] lg:gap-10' : ''}>
+          <aside id="shop-filters" className={panel ? 'hidden lg:block' : 'hidden'}>
             <div className="sticky top-28">{filters}</div>
           </aside>
 
@@ -258,7 +277,7 @@ export default function ShopView({
               </div>
             ) : (
               <>
-                <div className="reveal-grid grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:gap-x-5 xl:grid-cols-4">
+                <div className={`reveal-grid ${gridClass}`}>
                   {products.map((p, i) => (
                     <ProductCard key={p.id} product={p} priority={i < 4} />
                   ))}
@@ -274,6 +293,7 @@ export default function ShopView({
                     query={params.toString()}
                     total={total}
                     shown={products.length}
+                    gridClassName={gridClass}
                   />
                 )}
               </>

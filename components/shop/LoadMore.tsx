@@ -38,6 +38,17 @@ type ApiCard = {
     onSale: boolean;
   };
   image: { url: string; alt: string | null } | null;
+  hoverImage: string | null;
+  swatches: string[];
+  variants: {
+    id: string;
+    sku: string;
+    price: string;
+    compareAt: string | null;
+    currency: string;
+    options: Record<string, string>;
+    isActive: boolean;
+  }[];
 };
 
 /**
@@ -71,12 +82,19 @@ function fromApi(c: ApiCard): ProductCardData {
     onSale: c.price.onSale,
     primaryImageUrl: c.image?.url ?? null,
     primaryImageAlt: c.image?.alt ?? null,
-    // The listing endpoint carries none of these, so an appended card has no
-    // hover image, no swatches and no rating. Server-rendered cards do. The
-    // honest fix is to widen the endpoint; until then this is stated here
-    // rather than left to be discovered as "the later rows look different".
-    secondaryImageUrl: null,
-    swatchHexes: [],
+    secondaryImageUrl: c.hoverImage,
+    swatchHexes: c.swatches ?? [],
+    variants: (c.variants ?? []).map((v) => ({
+      id: v.id,
+      sku: v.sku,
+      price: toMinor(v.price) ?? 0,
+      compareAtPrice: toMinor(v.compareAt),
+      currency: v.currency,
+      options: v.options ?? {},
+      isActive: v.isActive,
+    })),
+    // Ratings are the one thing the endpoint still does not carry, and the
+    // card renders nothing rather than inventing an average.
     rating: null,
   };
 }
@@ -86,12 +104,15 @@ export default function LoadMore({
   query,
   total,
   shown,
+  gridClassName,
 }: {
   initialCursor: string | null;
   /** The listing query as a query string, without any cursor. */
   query: string;
   total?: number;
   shown: number;
+  /** The listing's own column classes, so appended rows line up with it. */
+  gridClassName: string;
 }) {
   const [cursor, setCursor] = useState(initialCursor);
   const [items, setItems] = useState<ProductCardData[]>([]);
@@ -149,7 +170,7 @@ export default function LoadMore({
   return (
     <>
       {items.length > 0 && (
-        <div className="reveal-grid mt-7 grid grid-cols-2 gap-x-3 gap-y-9 sm:grid-cols-3 lg:gap-x-5 xl:grid-cols-4">
+        <div className={`reveal-grid mt-7 ${gridClassName}`}>
           {items.map((p) => (
             <ProductCard key={p.id} product={p} />
           ))}
