@@ -18,6 +18,16 @@ import { AppError } from '@/core/errors/app-error';
 export type Cursor = {
   /** Sort key of the last row on the previous page. */
   k: string | number | null;
+  /**
+   * Second sort key, for an ordering that needs two before the id.
+   *
+   * "Best selling" ranks by units, then by date, then by id — with one real
+   * order almost every product ties at zero units, so without the date the
+   * tie-break would be id alone and the page order would not match the
+   * ORDER BY. A keyset predicate that disagrees with its ordering silently
+   * drops rows.
+   */
+  k2?: string | number | null;
   /** Tie-breaker: the row id, which is unique and therefore total. */
   id: string;
 };

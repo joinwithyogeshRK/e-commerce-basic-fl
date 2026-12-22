@@ -53,6 +53,10 @@ export type ShopData = {
   shown: number;
   /** How many products match the filters in total, not just on this page. */
   total: number;
+  /** Counts behind the two availability boxes, each drill-down narrowed. */
+  stock: { inStock: number; outOfStock: number };
+  /** The catalogue's own cheapest and dearest, in minor units. */
+  priceBounds: { floor: number; ceiling: number };
   nextCursor: string | null;
 };
 
@@ -112,6 +116,8 @@ export async function loadShopData(query: ProductListQuery): Promise<ShopData> {
     })),
     shown: listing.items.length,
     total: facets.matching,
+    stock: facets.stock,
+    priceBounds: facets.priceBounds,
     nextCursor: listing.nextCursor,
   };
 }
@@ -138,6 +144,8 @@ export async function loadSearchData(
       title: c.title,
       productCount: facets.collections[c.slug] ?? 0,
     })),
+    stock: facets.stock,
+    priceBounds: facets.priceBounds,
     shown: result.items.length,
     // Search narrows by text as well as by filters, and `facetCounts` knows
     // only the filters — so `facets.matching` would count every product in

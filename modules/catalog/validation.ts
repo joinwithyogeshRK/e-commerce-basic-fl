@@ -308,7 +308,39 @@ export const productListQuerySchema = z.object({
   maxPrice: moneySchema.optional(),
   onSale: z.stringbool().optional(),
   attributeValues: csvUuids.optional(),
-  sort: z.enum(['newest', 'price_asc', 'price_desc', 'relevance']).default('newest'),
+  /**
+   * Sort keys, one per option the storefront offers.
+   *
+   * `relevance` only has a relevance signal when `q` is present; without a
+   * search term it falls back to newest, which is what the listing already
+   * did and what the rail's help text says.
+   *
+   * `best_selling` is counted from order lines, so it ranks by what has
+   * actually been bought rather than by a merchandising field nobody
+   * maintains.
+   */
+  sort: z
+    .enum([
+      'relevance',
+      'best_selling',
+      'title_asc',
+      'title_desc',
+      'price_asc',
+      'price_desc',
+      'oldest',
+      'newest',
+    ])
+    .default('newest'),
+  /**
+   * Stock filter. Both values together means "either", which is the same as
+   * no filter at all — the storefront sends neither in that case, but a
+   * hand-written URL may send both and must not return nothing.
+   */
+  availability: z
+    .string()
+    .transform((v) => v.split(',').map((x) => x.trim()).filter(Boolean))
+    .pipe(z.array(z.enum(['in_stock', 'out_of_stock'])).max(2))
+    .optional(),
   /** Opaque keyset cursor from the previous page. */
   cursor: z.string().trim().max(200).optional(),
   limit: z.coerce.number().int().min(1).max(60).default(24),

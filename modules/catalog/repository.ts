@@ -14,6 +14,8 @@ import {
   productVariants,
   products,
 } from './schema';
+import { inventory } from '@/modules/inventory/schema';
+import { orderItems, orders } from '@/modules/orders/schema';
 import { decodeCursor, encodeCursor, takePage, type Cursor } from './cursor';
 import type { AdminProductListQuery, ProductListQuery } from './validation';
 
@@ -92,6 +94,10 @@ export type ProductCard = {
    * without a round trip.
    */
   variants: CardVariant[];
+  /** False when every active variant is out of stock. Drives the SOLD OUT flag. */
+  inStock: boolean;
+  /** Units sold on real orders — the "Best selling" key, and its cursor. */
+  unitsSold: number;
   createdAt: Date;
 };
 
@@ -197,6 +203,51 @@ const cardVariants = sql<unknown>`(
     and v.deleted_at is null
 )`;
 
+/**
+ * Available to sell, summed across this product's active variants.
+ *
+ * ── Why the expression is spelled out here ─────────────────────────────────
+ * `modules/inventory/availability.ts` defines AVAILABLE = on_hand - reserved
+ * - safety_stock, floored at zero, and that is the definition this follows
+ * exactly. It is restated as raw SQL rather than imported because it has to
+ * run inside a correlated subquery over a different table alias, which the
+ * Drizzle column references cannot express. If that definition ever changes,
+ * this changes with it — the comment is the link.
+ *
+ * ── Why a LEFT JOIN and not an inner one ───────────────────────────────────
+ * Five active variants in this catalogue have no inventory row at all. An
+ * inner join would drop them from the sum, so a product made only of such
+ * variants would read as in stock on the strength of having no stock record.
+ * COALESCE to zero instead: no record means none available, which is the
+ * safe reading and matches what the cart already enforces.
+ */
+const availableToSell = sql<number>`(
+  select coalesce(sum(greatest(i.on_hand - i.reserved - i.safety_stock, 0)), 0)::int
+  from ${productVariants} v
+  left join ${inventory} i on i.variant_id = v.id
+  where v.product_id = ${products}.id
+    and v.is_active = true
+    and v.deleted_at is null
+)`;
+
+/**
+ * Units sold, for the "Best selling" sort.
+ *
+ * Counts lines on orders that reached a real state. `pending` is excluded
+ * because an unpaid order is not a sale — counting it would let anyone push
+ * a product up the ranking by starting checkouts. `cancelled` is excluded
+ * for the obvious reason. `returned` is kept: it was bought, and it is a
+ * popularity signal even though the money went back.
+ */
+const unitsSold = sql<number>`(
+  select coalesce(sum(oi.quantity), 0)::int
+  from ${orderItems} oi
+  join ${orders} o on o.id = oi.order_id
+  join ${productVariants} v on v.id = oi.variant_id
+  where v.product_id = ${products}.id
+    and o.status not in ('pending', 'cancelled')
+)`;
+
 const primaryImageAlt = sql<string | null>`(
   select i.alt from ${productImages} i
   where i.product_id = ${products}.id
@@ -266,6 +317,8 @@ function toCard(row: Record<string, unknown>): ProductCard {
     secondaryImageUrl: (row.secondaryImageUrl as string | null) ?? null,
     swatchHexes: ((row.swatchHexes as string[] | null) ?? []).filter(Boolean),
     variants: toCardVariants(row.variants),
+    inStock: Number(row.available ?? 0) > 0,
+    unitsSold: Number(row.unitsSold ?? 0),
     createdAt: row.createdAt as Date,
   };
 }
@@ -304,6 +357,58 @@ function keysetPredicate(sort: ProductListQuery['sort'], cursor: Cursor | null):
       return or(
         sql`${products.minPrice} < ${k}`,
         and(sql`${products.minPrice} = ${k}`, sql`${products}.id > ${cursor.id}`)
+      );
+    }
+    case 'title_asc': {
+      const k = cursor.k == null ? null : String(cursor.k);
+      if (k === null) return sql`${products}.id > ${cursor.id}`;
+      return or(
+        sql`${titleKey} > ${k}`,
+        and(sql`${titleKey} = ${k}`, sql`${products}.id > ${cursor.id}`)
+      );
+    }
+    case 'title_desc': {
+      const k = cursor.k == null ? null : String(cursor.k);
+      if (k === null) return sql`${products}.id > ${cursor.id}`;
+      return or(
+        sql`${titleKey} < ${k}`,
+        and(sql`${titleKey} = ${k}`, sql`${products}.id > ${cursor.id}`)
+      );
+    }
+    case 'oldest': {
+      const k = cursor.k == null ? null : sql`${String(cursor.k)}::timestamptz`;
+      if (k === null) return sql`${products}.id > ${cursor.id}`;
+      // Truncated on both sides for the reason spelled out under 'newest'.
+      const createdMs = sql`date_trunc('milliseconds', ${products.createdAt})`;
+      return or(
+        sql`${createdMs} > ${k}`,
+        and(sql`${createdMs} = ${k}`, sql`${products}.id > ${cursor.id}`)
+      );
+    }
+    case 'best_selling': {
+      /**
+       * The sort key is an aggregate, not a column, so the cursor carries
+       * the units count and the predicate recomputes it. That is more work
+       * per row than a column comparison, and it is the honest cost of
+       * paging a derived ranking — the alternative, OFFSET, re-reads and
+       * discards every earlier page and shifts under a concurrent order.
+       *
+       * The tie-break is `created_at` then `id`, matching the ORDER BY
+       * exactly. They have to match: a keyset whose predicate disagrees
+       * with its ordering drops rows, which is precisely the bug this
+       * catalogue already hit once on `newest`.
+       */
+      const k = cursor.k == null ? null : Number(cursor.k);
+      if (k === null || Number.isNaN(k)) return sql`${products}.id > ${cursor.id}`;
+      const createdMs = sql`date_trunc('milliseconds', ${products.createdAt})`;
+      const tie = cursor.k2 == null ? null : sql`${String(cursor.k2)}::timestamptz`;
+      if (tie === null) {
+        return or(sql`${unitsSold} < ${k}`, and(sql`${unitsSold} = ${k}`, sql`${products}.id > ${cursor.id}`));
+      }
+      return or(
+        sql`${unitsSold} < ${k}`,
+        and(sql`${unitsSold} = ${k}`, sql`${createdMs} < ${tie}`),
+        and(sql`${unitsSold} = ${k}`, sql`${createdMs} = ${tie}`, sql`${products}.id > ${cursor.id}`)
       );
     }
     case 'relevance':
@@ -345,12 +450,32 @@ function keysetPredicate(sort: ProductListQuery['sort'], cursor: Cursor | null):
   }
 }
 
+/**
+ * Alphabetical order, case-folded.
+ *
+ * Without `lower()` Postgres sorts by byte value under the C collation, which
+ * puts every capitalised title before every lowercase one — "Zip Hoodie"
+ * ahead of "anchor jogger". Folding first is what makes A-Z mean A-Z.
+ */
+const titleKey = sql`lower(${products.title})`;
+
 function orderBy(sort: ProductListQuery['sort'], hasQuery: boolean): SQL[] {
   switch (sort) {
     case 'price_asc':
       return [asc(products.minPrice), asc(products.id)];
     case 'price_desc':
       return [desc(products.minPrice), asc(products.id)];
+    case 'title_asc':
+      return [asc(titleKey), asc(products.id)];
+    case 'title_desc':
+      return [desc(titleKey), asc(products.id)];
+    case 'oldest':
+      return [asc(products.createdAt), asc(products.id)];
+    case 'best_selling':
+      // Ties — and with one real order nearly everything ties at zero —
+      // fall back to newest, so the grid still has a deliberate order
+      // rather than whatever the planner returns.
+      return [desc(unitsSold), desc(products.createdAt), asc(products.id)];
     case 'relevance':
       return hasQuery
         ? [desc(sql`ts_rank(${products.searchVector}, websearch_to_tsquery('english', ${''}))`), asc(products.id)]
@@ -366,6 +491,13 @@ function cursorKeyFor(sort: ProductListQuery['sort'], card: ProductCard): string
     case 'price_asc':
     case 'price_desc':
       return card.minPrice == null ? null : toNumericString(card.minPrice);
+    case 'title_asc':
+    case 'title_desc':
+      return card.title.toLowerCase();
+    case 'oldest':
+      return card.createdAt.toISOString();
+    case 'best_selling':
+      return card.unitsSold;
     case 'relevance':
       return null;
     case 'newest':
@@ -417,7 +549,7 @@ const categorySubtreeIds = cache(
 );
 
 /** A filter that can be left out when counting what choosing it would give. */
-type OmittedFilter = 'category' | 'collection' | 'onSale';
+type OmittedFilter = 'category' | 'collection' | 'onSale' | 'availability';
 
 /**
  * The WHERE clauses for a storefront product query.
@@ -449,6 +581,15 @@ async function productFilters(
 
   if (query.minPrice) where.push(gte(products.minPrice, sql`${query.minPrice}::numeric`)!);
   if (query.maxPrice) where.push(lte(products.minPrice, sql`${query.maxPrice}::numeric`)!);
+
+  /**
+   * Stock. Both boxes ticked is the same as neither — "in stock or out of
+   * stock" is every product — so only a single-sided choice narrows.
+   */
+  const stock = query.availability ?? [];
+  if (omit !== 'availability' && stock.length === 1) {
+    where.push(stock[0] === 'in_stock' ? sql`${availableToSell} > 0` : sql`${availableToSell} = 0`);
+  }
 
   if (query.category && omit !== 'category') {
     const ids = await categorySubtreeIds(query.category, d);
@@ -502,6 +643,18 @@ export type FacetCounts = {
    * it. The grid's "12 of 70" needs the second number.
    */
   matching: number;
+  /** How many of the current results are in / out of stock. */
+  stock: { inStock: number; outOfStock: number };
+  /**
+   * The cheapest and dearest product in the catalogue, in minor units.
+   *
+   * Deliberately NOT narrowed by the current filters. The slider's ends are
+   * the track itself: if they moved every time the handles moved, dragging
+   * the top handle down would shrink the track under it and the control
+   * would walk away from the shopper. Bounds are the catalogue; the handles
+   * are the choice.
+   */
+  priceBounds: { floor: Minor; ceiling: Minor };
 };
 
 /**
@@ -517,16 +670,18 @@ export async function facetCounts(
 ): Promise<FacetCounts> {
   const d = exec as ReturnType<typeof getDb>;
 
-  const [categoryWhere, collectionWhere, onSaleWhere, allWhere] = await Promise.all([
+  const [categoryWhere, collectionWhere, onSaleWhere, stockWhere, allWhere] = await Promise.all([
     productFilters(query, d, 'category'),
     productFilters(query, d, 'collection'),
     productFilters(query, d, 'onSale'),
+    productFilters(query, d, 'availability'),
     // No omission: this one counts the query exactly as asked, which is what
     // makes it the denominator rather than another facet.
     productFilters(query, d),
   ]);
 
-  const [categoryRows, collectionRows, onSaleRows, matchingRows] = await Promise.all([
+  const [categoryRows, collectionRows, onSaleRows, stockRows, boundsRows, matchingRows] =
+    await Promise.all([
     categoryWhere === null
       ? Promise.resolve([])
       : d.execute<{ slug: string; n: number }>(sql`
@@ -565,6 +720,23 @@ export async function facetCounts(
           where ${and(...onSaleWhere)} and ${products}.on_sale = true
         `),
 
+    // Both stock counts in one pass, each with the *other* filters applied —
+    // so "In stock 34" is exactly what ticking that box returns.
+    stockWhere === null
+      ? Promise.resolve([])
+      : d.execute<{ in_stock: number; out_of_stock: number }>(sql`
+          select
+            count(*) filter (where ${availableToSell} > 0)::int as in_stock,
+            count(*) filter (where ${availableToSell} = 0)::int as out_of_stock
+          from ${products} where ${and(...stockWhere)}
+        `),
+
+    d.execute<{ floor: string | null; ceiling: string | null }>(sql`
+      select min(${products.minPrice})::text as floor,
+             max(${products.maxPrice})::text as ceiling
+      from ${products} where ${liveProduct()}
+    `),
+
     allWhere === null
       ? Promise.resolve([])
       : d.execute<{ n: number }>(sql`
@@ -584,6 +756,18 @@ export async function facetCounts(
     ),
     onSale: Number(rows<{ n: number }>(onSaleRows)[0]?.n ?? 0),
     matching: Number(rows<{ n: number }>(matchingRows)[0]?.n ?? 0),
+    stock: {
+      inStock: Number(rows<{ in_stock: number }>(stockRows)[0]?.in_stock ?? 0),
+      outOfStock: Number(rows<{ out_of_stock: number }>(stockRows)[0]?.out_of_stock ?? 0),
+    },
+    priceBounds: (() => {
+      const r = rows<{ floor: string | null; ceiling: string | null }>(boundsRows)[0];
+      // An empty catalogue has no bounds to report. Zero to zero is the
+      // honest answer and the rail hides the slider rather than drawing a
+      // track with invented ends.
+      const toMinor = (v: string | null) => (v == null ? (0 as Minor) : (Math.round(Number(v) * 100) as Minor));
+      return { floor: toMinor(r?.floor ?? null), ceiling: toMinor(r?.ceiling ?? null) };
+    })(),
   };
 }
 
@@ -616,6 +800,8 @@ export async function listProducts(
       secondaryImageUrl: secondaryImage,
       swatchHexes,
       variants: cardVariants,
+      available: availableToSell,
+      unitsSold,
       primaryImageAlt: primaryImageAlt,
       compareAtPrice: cardCompareAt,
     })
@@ -630,7 +816,15 @@ export async function listProducts(
   return {
     items,
     nextCursor:
-      hasMore && last ? encodeCursor({ k: cursorKeyFor(query.sort, last), id: last.id }) : null,
+      hasMore && last
+        ? encodeCursor({
+            k: cursorKeyFor(query.sort, last),
+            // Only "best selling" needs a second key; every other ordering
+            // reaches a total order with one plus the id.
+            k2: query.sort === 'best_selling' ? last.createdAt.toISOString() : null,
+            id: last.id,
+          })
+        : null,
   };
 }
 
@@ -780,6 +974,8 @@ export async function listRelatedProducts(
       secondaryImageUrl: secondaryImage,
       swatchHexes,
       variants: cardVariants,
+      available: availableToSell,
+      unitsSold,
       primaryImageAlt: primaryImageAlt,
       compareAtPrice: cardCompareAt,
     })

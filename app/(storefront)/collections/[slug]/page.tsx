@@ -45,6 +45,8 @@ export default async function CollectionPage({
       categories={data.categories}
       collections={data.collections}
       total={data.total}
+      stock={data.stock}
+      priceBounds={data.priceBounds}
       nextCursor={data.nextCursor}
       lockedFilter="collection"
     />

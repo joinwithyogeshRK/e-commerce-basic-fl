@@ -39,6 +39,7 @@ type ApiCard = {
   };
   image: { url: string; alt: string | null } | null;
   hoverImage: string | null;
+  inStock: boolean;
   swatches: string[];
   variants: {
     id: string;
@@ -83,6 +84,7 @@ function fromApi(c: ApiCard): ProductCardData {
     primaryImageUrl: c.image?.url ?? null,
     primaryImageAlt: c.image?.alt ?? null,
     secondaryImageUrl: c.hoverImage,
+    inStock: c.inStock,
     swatchHexes: c.swatches ?? [],
     variants: (c.variants ?? []).map((v) => ({
       id: v.id,

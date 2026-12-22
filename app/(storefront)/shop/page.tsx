@@ -25,6 +25,8 @@ export default async function ShopPage({
       categories={data.categories}
       collections={data.collections}
       total={data.total}
+      stock={data.stock}
+      priceBounds={data.priceBounds}
       nextCursor={data.nextCursor}
     />
   );

@@ -36,6 +36,8 @@ export type ProductCardData = {
   /** Distinct colours, as hex. Empty for a product that comes one way. */
   swatchHexes?: string[];
   rating?: { average: number; count: number } | null;
+  /** False when every active variant has nothing available to sell. */
+  inStock?: boolean;
   /**
    * Every buyable variant, so the hover chooser costs no request.
    *
@@ -115,6 +117,7 @@ export default function ProductCard({
   async function quickAdd(e: React.MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
+    if (product.inStock === false) return;
     if (!chosen) {
       // Nothing to add yet. Open the chooser rather than fail silently.
       setOpen(true);
@@ -177,8 +180,17 @@ export default function ProductCard({
           </div>
         </Link>
 
-        {off !== null && (
-          <span className="flag absolute left-3 top-3 z-20 rounded-sm">{off}% off</span>
+        {/* A sold-out product shows that instead of a discount. Stamping
+            "60% OFF" on something nobody can buy is the kind of detail that
+            reads as a bug, and the reference does the same thing. */}
+        {product.inStock === false ? (
+          <span className="absolute left-3 top-3 z-20 rounded-sm bg-black/85 px-2.5 py-1 font-display text-[11px] font-bold uppercase tracking-label text-ink-dim backdrop-blur-sm">
+            Sold out
+          </span>
+        ) : (
+          off !== null && (
+            <span className="flag absolute left-3 top-3 z-20 rounded-sm">{off}% off</span>
+          )
         )}
 
         {/* ── The chooser ──────────────────────────────────────────────
@@ -250,8 +262,14 @@ export default function ProductCard({
         <button
           type="button"
           onClick={quickAdd}
-          disabled={busy}
-          aria-label={chosen ? `Add ${product.title} to bag` : `Choose options for ${product.title}`}
+          disabled={busy || product.inStock === false}
+          aria-label={
+            product.inStock === false
+              ? `${product.title} is sold out`
+              : chosen
+                ? `Add ${product.title} to bag`
+                : `Choose options for ${product.title}`
+          }
           className="absolute bottom-3 right-3 z-30 flex h-10 w-10 items-center justify-center rounded-full bg-white text-black shadow-pop transition-all duration-300 ease-silk hover:bg-red hover:text-white disabled:opacity-50 max-lg:opacity-100 lg:opacity-0 lg:focus-visible:opacity-100 lg:group-hover:opacity-100"
         >
           <Plus size={18} strokeWidth={2.5} />

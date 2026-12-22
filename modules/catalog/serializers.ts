@@ -43,6 +43,7 @@ export function serializeProductCard(p: ProductCard) {
      * rows quietly less capable than the earlier ones.
      */
     hoverImage: p.secondaryImageUrl,
+    inStock: p.inStock,
     swatches: p.swatchHexes,
     variants: p.variants.map((v) => ({
       id: v.id,

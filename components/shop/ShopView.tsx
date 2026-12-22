@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useMemo, useState, useTransition } from 'react';
+import { useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { SlidersHorizontal, X } from 'lucide-react';
 import ProductCard, { type ProductCardData } from '@/components/shop/ProductCard';
 import LoadMore from '@/components/shop/LoadMore';
+import PriceRange from '@/components/shop/PriceRange';
 import type { FilterNode } from '@/modules/catalog/page-data';
 
 export type ShopViewProps = {
@@ -15,17 +16,61 @@ export type ShopViewProps = {
   categories: FilterNode[];
   collections: { slug: string; title: string; productCount: number }[];
   total?: number;
+  /** Counts behind the availability boxes. */
+  stock?: { inStock: number; outOfStock: number };
+  /** Catalogue price bounds in minor units, for the slider's track. */
+  priceBounds?: { floor: number; ceiling: number };
   /** Keyset cursor for the next page, when there is one. */
   nextCursor?: string | null;
   /** Omitted on pages whose category/collection is fixed by the route. */
   lockedFilter?: 'category' | 'collection';
 };
 
+/**
+ * The sort options, in the reference's order.
+ *
+ * `note` appears beneath an option whose behaviour is not what its label
+ * alone implies — "Most relevant" has no relevance signal without a search
+ * term, and saying so is better than silently returning the newest and
+ * letting a shopper conclude the sort is broken.
+ */
 const SORTS = [
-  { value: 'newest', label: 'Newest' },
-  { value: 'price_asc', label: 'Price: low to high' },
-  { value: 'price_desc', label: 'Price: high to low' },
+  { value: 'relevance', label: 'Most relevant', note: 'Needs a search term' },
+  { value: 'best_selling', label: 'Best selling' },
+  { value: 'title_asc', label: 'Alphabetically, A–Z' },
+  { value: 'title_desc', label: 'Alphabetically, Z–A' },
+  { value: 'price_asc', label: 'Price, low to high' },
+  { value: 'price_desc', label: 'Price, high to low' },
+  { value: 'oldest', label: 'Date, old to new' },
+  { value: 'newest', label: 'Date, new to old' },
 ] as const;
+
+/**
+ * Which presentation of the filters is mounted.
+ *
+ * ── Why this is state and not a CSS breakpoint ─────────────────────────────
+ * The rail and the sheet show the SAME controls. Mounting both and hiding
+ * one with `lg:hidden` puts two of every input in the document: two radios
+ * named "sort" (which the browser merges into one group, so the hidden copy
+ * fights the visible one), two checkboxes with the same accessible name, and
+ * two price sliders. A screen reader reads all of them; `getByLabel` finds
+ * two of each; and the duplicate ids are invalid HTML.
+ *
+ * So exactly one is rendered. It starts as the rail — matching what the
+ * server rendered — and corrects itself on mount, which keeps hydration
+ * quiet on a narrow screen rather than swapping markup mid-stream.
+ */
+function useWideScreen() {
+  const [wide, setWide] = useState(true);
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const sync = () => setWide(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+  return wide;
+}
 
 /**
  * Product listing.
@@ -42,12 +87,15 @@ export default function ShopView({
   categories,
   collections,
   total,
+  stock,
+  priceBounds,
   nextCursor,
   lockedFilter,
 }: ShopViewProps) {
   const router = useRouter();
   const params = useSearchParams();
   const [panel, setPanel] = useState(false);
+  const wide = useWideScreen();
 
   /**
    * Whether a filter change is still in flight.
@@ -68,6 +116,9 @@ export default function ShopView({
       collection: params.get('collection') ?? '',
       sort: params.get('sort') ?? 'newest',
       onSale: params.get('onSale') === '1',
+      availability: (params.get('availability') ?? '').split(',').filter(Boolean),
+      minPrice: params.get('minPrice') ? Number(params.get('minPrice')) : null,
+      maxPrice: params.get('maxPrice') ? Number(params.get('maxPrice')) : null,
     }),
     [params]
   );
@@ -85,10 +136,57 @@ export default function ShopView({
     [params, router]
   );
 
+  /**
+   * Ticking a stock box toggles it within the comma-separated param.
+   *
+   * ── Why there is a local copy ──────────────────────────────────────────
+   * The checked state is derived from the URL, and the URL only changes once
+   * `router.push` has been applied. Two clicks in quick succession — untick
+   * "Out of stock", tick "In stock" — both read the same pre-push value, so
+   * the second computes its next state from a list that still contains what
+   * the first removed and writes `out_of_stock,in_stock`. Both ticked means
+   * no filter, so the grid silently went back to the whole catalogue.
+   *
+   * The optimistic copy is written synchronously and is what the next click
+   * reads from; it is dropped once the URL agrees, so the URL stays the
+   * single source of truth for a reload or a shared link.
+   */
+  const [pendingAvailability, setPendingAvailability] = useState<string[] | null>(null);
+  const availability = pendingAvailability ?? current.availability;
+
+  useEffect(() => {
+    setPendingAvailability((p) =>
+      p !== null && p.join(',') === current.availability.join(',') ? null : p
+    );
+  }, [current.availability]);
+
   const activeCount =
     (current.category && lockedFilter !== 'category' ? 1 : 0) +
     (current.collection && lockedFilter !== 'collection' ? 1 : 0) +
-    (current.onSale ? 1 : 0);
+    (current.onSale ? 1 : 0) +
+    // Both boxes ticked is the same as neither, so it is not a filter.
+    (availability.length === 1 ? 1 : 0) +
+    (current.minPrice !== null || current.maxPrice !== null ? 1 : 0);
+
+  const toggleAvailability = (value: string) => {
+    const next = availability.includes(value)
+      ? availability.filter((v) => v !== value)
+      : [...availability, value];
+    setPendingAvailability(next);
+    setParam('availability', next.join(','));
+  };
+
+  /** Both price bounds move together, so they are written in one push —
+   *  two separate pushes would fire two server round trips per drag. */
+  const setPrice = (from: number | null, to: number | null) => {
+    const next = new URLSearchParams(params.toString());
+    if (from === null) next.delete('minPrice');
+    else next.set('minPrice', String(from));
+    if (to === null) next.delete('maxPrice');
+    else next.set('maxPrice', String(to));
+    next.delete('cursor');
+    startTransition(() => router.push(`?${next.toString()}`, { scroll: false }));
+  };
 
   const clearAll = () => {
     const next = new URLSearchParams();
@@ -106,7 +204,55 @@ export default function ShopView({
   }`;
 
   const filters = (
-    <div className="space-y-8">
+    <div className="space-y-9">
+      {/* Sort moved into the rail, where the reference keeps it. It used to
+          be a <select> in the control row; a radio list makes every option
+          readable at a glance and is what the design shows. */}
+      <FilterGroup title="Sort by">
+        <fieldset className="space-y-2.5">
+          <legend className="sr-only">Sort products by</legend>
+          {SORTS.map((o) => (
+            <Radio
+              key={o.value}
+              name="sort"
+              label={o.label}
+              note={'note' in o ? o.note : undefined}
+              checked={current.sort === o.value}
+              onChange={() => setParam('sort', o.value)}
+            />
+          ))}
+        </fieldset>
+      </FilterGroup>
+
+      <FilterGroup title="Availability">
+        <div className="space-y-2.5">
+          <Check
+            label="In stock"
+            count={stock?.inStock}
+            checked={availability.includes('in_stock')}
+            onChange={() => toggleAvailability('in_stock')}
+          />
+          <Check
+            label="Out of stock"
+            count={stock?.outOfStock}
+            checked={availability.includes('out_of_stock')}
+            onChange={() => toggleAvailability('out_of_stock')}
+          />
+        </div>
+      </FilterGroup>
+
+      {priceBounds && (
+        <FilterGroup title="Price">
+          <PriceRange
+            floor={priceBounds.floor}
+            ceiling={priceBounds.ceiling}
+            from={current.minPrice}
+            to={current.maxPrice}
+            onCommit={setPrice}
+          />
+        </FilterGroup>
+      )}
+
       {lockedFilter !== 'category' && categories.length > 0 && (
         <FilterGroup title="Category">
           <FilterRow
@@ -185,7 +331,7 @@ export default function ShopView({
 
       <div className="shell py-8 lg:py-10">
         {/* Control row: filter toggle left, count and sort right. */}
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+        <div className="mb-8 flex flex-wrap items-center gap-4">
           {/* One button, two behaviours, because the rail and the sheet are
               two presentations of the same thing. On a wide screen it folds
               the rail in and out beside the grid; on a narrow one there is
@@ -211,7 +357,7 @@ export default function ShopView({
               during a filter change those are still the previous ones. */}
           <p
             aria-busy={pending}
-            className={`font-display text-[15px] font-bold uppercase tracking-[0.04em] text-ink-dim transition-opacity ${
+            className={`ml-auto font-display text-[17px] font-bold text-ink-dim transition-opacity ${
               pending ? 'opacity-40' : ''
             }`}
           >
@@ -222,25 +368,11 @@ export default function ShopView({
             {typeof total === 'number' && total > products.length && (
               <span className="text-ink-dim">/{total}</span>
             )}{' '}
-            {products.length === 1 ? 'piece' : 'pieces'}
+            <span className="text-[14px] font-semibold text-ink-dim">
+              {products.length === 1 ? 'Product' : 'Products'}
+            </span>
           </p>
 
-          <label className="ml-auto flex items-center gap-2.5">
-            <span className="font-sans text-[11px] uppercase tracking-label text-ink-dim">
-              Sort
-            </span>
-            <select
-              value={current.sort}
-              onChange={(e) => setParam('sort', e.target.value)}
-              className="border border-line bg-surface px-3 py-2 font-display text-[13px] font-bold uppercase tracking-[0.04em] text-ink-bright outline-none focus:border-line-bright"
-            >
-              {SORTS.map((s) => (
-                <option key={s.value} value={s.value} className="bg-surface">
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </label>
         </div>
 
         {/* The rail is folded away by default.
@@ -250,9 +382,11 @@ export default function ShopView({
             ever opened the small-screen sheet. Now the rail is what the
             button controls, and the grid takes the full width without it. */}
         <div className={panel ? 'lg:grid lg:grid-cols-[230px_1fr] lg:gap-10' : ''}>
-          <aside id="shop-filters" className={panel ? 'hidden lg:block' : 'hidden'}>
-            <div className="sticky top-28">{filters}</div>
-          </aside>
+          {wide && panel && (
+            <aside id="shop-filters">
+              <div className="sticky top-28">{filters}</div>
+            </aside>
+          )}
 
           <div
             aria-busy={pending}
@@ -302,9 +436,11 @@ export default function ShopView({
         </div>
       </div>
 
-      {/* Mobile filter sheet */}
-      {panel && (
-        <div className="fixed inset-0 z-[75] lg:hidden">
+      {/* Narrow-screen sheet — the same controls, where there is no room
+          for a rail beside the grid. Never mounted at the same time as the
+          rail; see `useWideScreen`. */}
+      {!wide && panel && (
+        <div className="fixed inset-0 z-[75]">
           <button
             type="button"
             aria-label="Close filters"
@@ -341,9 +477,11 @@ export default function ShopView({
 function FilterGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div>
-      <h3 className="mb-3 font-sans text-[11px] font-semibold uppercase tracking-label text-ink-dim">
-        {title}
-      </h3>
+      {/* The reference sets these as bold sentence-case headings in the
+          body face — "Sort by", not "SORT BY" — which is why this is no
+          longer the uppercase, letter-spaced label used elsewhere in the
+          chrome. The rail is a form, and a form's headings read as words. */}
+      <h3 className="mb-4 font-display text-[17px] font-bold text-ink-bright">{title}</h3>
       <div className="space-y-0.5">{children}</div>
     </div>
   );
@@ -376,5 +514,113 @@ function FilterRow({
       </span>
       {count !== undefined && <span className="text-[12px] text-ink-faint">{count}</span>}
     </button>
+  );
+}
+
+/**
+ * A sort option.
+ *
+ * A real `<input type="radio">` underneath, visually hidden rather than
+ * removed: the browser gives arrow-key navigation within the group, the
+ * announced role, and the one-of-many semantics for free. A div with
+ * `role="radio"` has to reimplement all three.
+ */
+function Radio({
+  name,
+  label,
+  note,
+  checked,
+  onChange,
+}: {
+  name: string;
+  label: string;
+  note?: string;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <label className="group flex cursor-pointer items-start gap-3">
+      <input
+        type="radio"
+        name={name}
+        checked={checked}
+        onChange={onChange}
+        className="peer sr-only"
+      />
+      <span
+        aria-hidden
+        className="mt-[2px] flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border border-line-bright transition-colors group-hover:border-white peer-focus-visible:ring-2 peer-focus-visible:ring-red peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-base"
+      >
+        <span
+          className={`h-[9px] w-[9px] rounded-full bg-white transition-transform duration-200 ease-silk ${
+            checked ? 'scale-100' : 'scale-0'
+          }`}
+        />
+      </span>
+      <span>
+        <span
+          className={`block font-sans text-[14.5px] leading-snug transition-colors ${
+            checked ? 'text-ink-bright' : 'text-ink group-hover:text-ink-bright'
+          }`}
+        >
+          {label}
+        </span>
+        {note && (
+          <span className="mt-0.5 block font-sans text-[11.5px] text-ink-faint">{note}</span>
+        )}
+      </span>
+    </label>
+  );
+}
+
+/**
+ * An availability box.
+ *
+ * The count is the drill-down number — what ticking this box would actually
+ * return given everything else selected — so a box reading 0 is telling the
+ * truth about an empty result rather than hiding it until after the click.
+ */
+function Check({
+  label,
+  count,
+  checked,
+  onChange,
+}: {
+  label: string;
+  count?: number;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <label className="group flex cursor-pointer items-center gap-3">
+      <input type="checkbox" checked={checked} onChange={onChange} className="peer sr-only" />
+      <span
+        aria-hidden
+        className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px] border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-red peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-base ${
+          checked ? 'border-white bg-white' : 'border-line-bright group-hover:border-white'
+        }`}
+      >
+        <svg width="11" height="9" viewBox="0 0 11 9" fill="none" aria-hidden>
+          <path
+            d="M1 4.5L4 7.5L10 1.5"
+            stroke="#000"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={`transition-opacity duration-150 ${checked ? 'opacity-100' : 'opacity-0'}`}
+          />
+        </svg>
+      </span>
+      <span
+        className={`font-sans text-[14.5px] transition-colors ${
+          checked ? 'text-ink-bright' : 'text-ink group-hover:text-ink-bright'
+        }`}
+      >
+        {label}
+      </span>
+      {typeof count === 'number' && (
+        <span className="ml-auto font-sans text-[12.5px] tabular-nums text-ink-faint">{count}</span>
+      )}
+    </label>
   );
 }

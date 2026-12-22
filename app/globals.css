@@ -629,3 +629,53 @@
     transform: none;
   }
 }
+
+/* ------------------------------------------------------------------ *
+ *  Two-handle price range
+ *
+ *  Both sliders are stacked on the same track, so the one on top would
+ *  otherwise intercept every pointer event and the lower handle could
+ *  never be grabbed. The input itself is made transparent to the
+ *  pointer and only the thumbs take events back.
+ * ------------------------------------------------------------------ */
+.range-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  pointer-events: none;
+}
+.range-thumb:focus {
+  outline: none;
+}
+.range-thumb::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: auto;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background: #fff;
+  border: 2px solid #000;
+  cursor: grab;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.6);
+}
+.range-thumb::-moz-range-thumb {
+  pointer-events: auto;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background: #fff;
+  border: 2px solid #000;
+  cursor: grab;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.6);
+}
+/* The platform focus ring is suppressed above, so keyboard focus has to be
+   given one back — otherwise the handles are reachable but invisible. */
+.range-thumb:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid #e10600;
+  outline-offset: 2px;
+}
+.range-thumb:focus-visible::-moz-range-thumb {
+  outline: 2px solid #e10600;
+  outline-offset: 2px;
+}

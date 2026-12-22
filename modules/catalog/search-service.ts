@@ -146,6 +146,12 @@ async function fuzzySearch(
       isActive: v.isActive,
     })),
     primaryImageAlt: (r.primaryImageAlt as string | null) ?? null,
+    // The fuzzy fallback ranks by title similarity and carries neither a
+    // stock sum nor a sales count. It reports in stock so a near-miss
+    // search result is not stamped SOLD OUT on no evidence, and zero units
+    // because it is never ordered by sales.
+    inStock: true,
+    unitsSold: 0,
     createdAt: new Date(r.createdAt as string),
   }));
 }
