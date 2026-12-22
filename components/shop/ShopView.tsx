@@ -13,7 +13,6 @@ import type { FilterNode } from '@/modules/catalog/page-data';
 export type ShopViewProps = {
   title: string;
   eyebrow?: string;
-  description?: string | null;
   products: ProductCardData[];
   categories: FilterNode[];
   collections: { slug: string; title: string; productCount: number }[];
@@ -28,6 +27,8 @@ export type ShopViewProps = {
   nextCursor?: string | null;
   /** Omitted on pages whose category/collection is fixed by the route. */
   lockedFilter?: 'category' | 'collection';
+  /** Set only by the search page, so the results can name what was asked. */
+  searchTerm?: string;
 };
 
 /**
@@ -86,7 +87,6 @@ function useWideScreen() {
 export default function ShopView({
   title,
   eyebrow,
-  description,
   products,
   categories,
   collections,
@@ -96,6 +96,7 @@ export default function ShopView({
   bundle,
   nextCursor,
   lockedFilter,
+  searchTerm,
 }: ShopViewProps) {
   const router = useRouter();
   const params = useSearchParams();
@@ -323,19 +324,23 @@ export default function ShopView({
 
   return (
     <>
-      <header className="border-b border-line bg-black">
-        <div className="shell py-12 lg:py-16">
-          {eyebrow && <p className="eyebrow mb-3">{eyebrow}</p>}
-          <h1 className="font-display text-d-sm font-bold uppercase text-ink-bright sm:text-d-lg">
-            {title}
-          </h1>
-          {description && (
-            <p className="mt-4 max-w-xl font-sans text-[14.5px] leading-relaxed text-ink-dim">
-              {description}
-            </p>
-          )}
-        </div>
-      </header>
+      {/* ── Why the page title is not drawn ──────────────────────────────
+          A listing used to open with a tall band carrying the collection
+          name and its blurb. On a page whose whole job is to show products
+          it pushed the first row below the fold and left a screen of empty
+          black above the offer — which is the specific thing this removes.
+
+          The heading still exists, because a page without an h1 is a page a
+          screen reader cannot orient in and a search engine cannot title.
+          It is simply not painted. The description goes entirely: it was
+          the part with nothing to say on most collections.
+
+          The name is not lost visually either — it is in the browser tab,
+          in the breadcrumb the nav provides, and on the filter the rail
+          shows as selected. */}
+      <h1 className="sr-only">
+        {eyebrow ? `${eyebrow}: ${title}` : title}
+      </h1>
 
       {/* The offer sits between the page title and the grid, where the
           design puts it: after the customer knows what they are looking at,
@@ -391,6 +396,13 @@ export default function ShopView({
             <span className="text-[14px] font-semibold text-ink-dim">
               {products.length === 1 ? 'Product' : 'Products'}
             </span>
+            {/* Removing the title band took the search term off the page with
+                it, and a results page that does not say what was searched
+                for is a results page you cannot trust. It moves here, where
+                it costs no vertical space. */}
+            {searchTerm && (
+              <span className="text-[14px] font-semibold text-ink-dim"> for “{searchTerm}”</span>
+            )}
           </p>
 
         </div>

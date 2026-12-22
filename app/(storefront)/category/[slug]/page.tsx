@@ -43,7 +43,6 @@ export default async function CategoryPage({
     <ShopView
       eyebrow="Category"
       title={category.name}
-      description={category.description}
       products={data.products}
       categories={data.categories}
       collections={data.collections}

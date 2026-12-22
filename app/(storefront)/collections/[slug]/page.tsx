@@ -40,7 +40,6 @@ export default async function CollectionPage({
     <ShopView
       eyebrow="Collection"
       title={collection.title}
-      description={collection.description}
       products={data.products}
       categories={data.categories}
       collections={data.collections}

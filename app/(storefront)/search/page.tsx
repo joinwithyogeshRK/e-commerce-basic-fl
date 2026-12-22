@@ -38,8 +38,9 @@ export default async function SearchPage({
 
   return (
     <ShopView
-      eyebrow={`${data.products.length} result${data.products.length === 1 ? '' : 's'}`}
+      eyebrow="Search"
       title={`“${term}”`}
+      searchTerm={term}
       products={data.products}
       categories={data.categories}
       collections={data.collections}
