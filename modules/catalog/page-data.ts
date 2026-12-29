@@ -44,7 +44,29 @@ export function parseQuery(
   }
 
   const parsed = productListQuerySchema.safeParse(flat);
-  const base = parsed.success ? parsed.data : productListQuerySchema.parse({});
+  if (parsed.success) return { ...parsed.data, ...overrides };
+
+  /**
+   * One bad parameter must not discard the good ones.
+   *
+   * This used to fall back to `parse({})` on any failure, which threw the
+   * whole query away: a link carrying `?category=men&type=top` — where
+   * `top` is not one of the four product types — dropped the category too
+   * and quietly rendered the entire catalogue. The filter rail still
+   * reported a filter, so the page looked filtered and was not.
+   *
+   * Instead the offending keys are removed and the rest re-parsed. A typo
+   * in a shared URL now costs that one filter, which is the smallest honest
+   * failure available: the alternative is refusing the page outright, and a
+   * 400 for a stale bookmark is worse than a page with one filter missing.
+   */
+  const offending = new Set(
+    parsed.error.issues.map((issue) => String(issue.path[0])).filter(Boolean)
+  );
+  for (const key of offending) delete flat[key];
+
+  const retry = productListQuerySchema.safeParse(flat);
+  const base = retry.success ? retry.data : productListQuerySchema.parse({});
   return { ...base, ...overrides };
 }
 

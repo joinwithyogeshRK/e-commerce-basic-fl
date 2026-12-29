@@ -9,41 +9,24 @@ import { useCart } from '@/components/cart/CartProvider';
 import SearchOverlay from '@/components/chrome/SearchOverlay';
 import Wordmark from '@/components/chrome/Wordmark';
 
-type NavItem = { label: string; href: string; children?: { label: string; href: string }[] };
+export type NavItem = {
+  label: string;
+  href: string;
+  children?: { label: string; href: string }[];
+};
 
 /**
  * Primary navigation.
  *
- * Built from the live category tree would be ideal, but the header is a client
- * component and the tree is a server read; the shape below mirrors the
- * catalogue's top level and each link resolves through `/shop`, so an empty
- * category degrades to an empty listing rather than a 404.
+ * Supplied by the layout, which builds it from the live category tree.
+ *
+ * It used to be a constant here, and it pointed at filters that did not
+ * exist: "Tops" linked to `?type=top` when the only product types are
+ * apparel, footwear, accessory and other. The link rendered, the page
+ * loaded, and it quietly showed the entire catalogue — a menu cannot be
+ * wrong about a catalogue it is derived from.
  */
-const NAV: NavItem[] = [
-  { label: 'Home', href: '/' },
-  { label: 'New Arrivals', href: '/shop?sort=newest' },
-  {
-    label: "Men's",
-    href: '/category/men',
-    children: [
-      { label: 'All Men’s', href: '/category/men' },
-      { label: 'Tops', href: '/shop?category=men&type=top' },
-      { label: 'Outerwear', href: '/shop?category=men&type=outerwear' },
-    ],
-  },
-  {
-    label: "Women's",
-    href: '/category/women',
-    children: [
-      { label: 'All Women’s', href: '/category/women' },
-      { label: 'Dresses', href: '/shop?category=women&type=dress' },
-    ],
-  },
-  { label: 'Accessories', href: '/category/accessories' },
-  { label: 'Sale', href: '/shop?onSale=1' },
-];
-
-export default function Header() {
+export default function Header({ nav }: { nav: NavItem[] }) {
   const { cart, setOpen } = useCart();
   const pathname = usePathname();
   const [stuck, setStuck] = useState(false);
@@ -120,7 +103,7 @@ export default function Header() {
           </Link>
 
           <nav className="hidden flex-1 items-center justify-center gap-5 lg:flex">
-            {NAV.map((item) => (
+            {nav.map((item) => (
               <div key={item.label} className="group relative">
                 <Link
                   href={item.href}
@@ -201,7 +184,7 @@ export default function Header() {
               </button>
             </div>
             <nav className="flex-1 overflow-y-auto px-5 py-4">
-              {NAV.map((item) => (
+              {nav.map((item) => (
                 <div key={item.label} className="border-b border-line-soft py-1">
                   <Link
                     href={item.href}
