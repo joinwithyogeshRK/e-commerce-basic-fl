@@ -2,6 +2,7 @@ import { and, desc, eq, ilike, or, sql, type SQL } from 'drizzle-orm';
 import { getDb, type Executor } from '@/core/db/client';
 import { toNumericString, type Minor } from '@/core/money';
 import { users } from '@/modules/identity/schema';
+import { productVariants, products } from '@/modules/catalog/schema';
 import { orderItems, orderStatusHistory, orders } from './schema';
 
 /**
@@ -19,6 +20,15 @@ import { orderItems, orderStatusHistory, orders } from './schema';
 
 const db = () => getDb();
 
+/** One line of an order, as the history list shows it. */
+export type OrderPreviewItem = {
+  title: string;
+  imageUrl: string | null;
+  quantity: number;
+  /** Live catalogue slug, or null when the product is no longer sold. */
+  slug: string | null;
+};
+
 export type OrderSummary = {
   orderNumber: string;
   status: string;
@@ -26,6 +36,7 @@ export type OrderSummary = {
   currency: string;
   grandTotal: Minor;
   itemCount: number;
+  preview: OrderPreviewItem[];
   placedAt: Date | null;
   reservationExpiresAt: Date | null;
   createdAt: Date;
@@ -43,6 +54,38 @@ const summaryColumns = {
   itemCount: sql<number>`(
     SELECT COALESCE(SUM(oi.quantity), 0)::int FROM ${orderItems} oi
     WHERE oi.order_id = ${orders}.id
+  )`,
+  /**
+   * The first few things in the order, for the list to show.
+   *
+   * ── Why the slug is resolved live and the rest is not ─────────────────────
+   * Title, image and SKU come from the order's own snapshot, because an
+   * invoice must say what was bought even after the product is renamed or
+   * repriced. A *link*, though, is a pointer at the live catalogue — there
+   * is nothing historical about it — so the slug is joined through the
+   * variant at read time and comes back null when the product is no longer
+   * live. A null slug renders as text rather than as a link that 404s.
+   *
+   * Four at most: the row shows thumbnails, and a bag of twenty would
+   * otherwise push every other order off the screen. The count beside them
+   * already says how many there are in total.
+   */
+  preview: sql<unknown>`(
+    SELECT COALESCE(json_agg(t ORDER BY t.ord), '[]'::json) FROM (
+      SELECT oi.product_title AS "title",
+             oi.image_url     AS "imageUrl",
+             oi.quantity      AS "quantity",
+             p.slug           AS "slug",
+             oi.created_at    AS "ord"
+      FROM ${orderItems} oi
+      LEFT JOIN ${productVariants} v
+        ON v.id = oi.variant_id AND v.deleted_at IS NULL
+      LEFT JOIN ${products} p
+        ON p.id = v.product_id AND p.status = 'active' AND p.deleted_at IS NULL
+      WHERE oi.order_id = ${orders}.id
+      ORDER BY oi.created_at
+      LIMIT 4
+    ) t
   )`,
 };
 
@@ -69,7 +112,11 @@ export async function listCustomerOrders(
     .offset((page - 1) * limit);
 
   return {
-    items: rows.map((r) => ({ ...r, itemCount: Number(r.itemCount) })),
+    items: rows.map((r) => ({
+      ...r,
+      itemCount: Number(r.itemCount),
+      preview: Array.isArray(r.preview) ? (r.preview as OrderPreviewItem[]) : [],
+    })),
     total: Number(total),
     page,
     pages: Math.max(1, Math.ceil(Number(total) / limit)),
@@ -100,6 +147,8 @@ export type OrderDetail = {
     quantity: number;
     unitPrice: Minor;
     lineTotal: Minor;
+    /** Live catalogue slug, or null once the product is withdrawn. */
+    productSlug: string | null;
   }[];
   history: { fromStatus: string | null; toStatus: string; note: string | null; at: Date }[];
 };
@@ -130,7 +179,33 @@ export async function getOrderDetail(
 
   const [items, history] = await Promise.all([
     d
-      .select()
+      .select({
+        productTitle: orderItems.productTitle,
+        variantTitle: orderItems.variantTitle,
+        sku: orderItems.sku,
+        variantOptions: orderItems.variantOptions,
+        imageUrl: orderItems.imageUrl,
+        quantity: orderItems.quantity,
+        unitPrice: orderItems.unitPrice,
+        lineTotal: orderItems.lineTotal,
+        /**
+         * The live catalogue slug, so the line can link to the product.
+         *
+         * Joined rather than snapshotted: everything else on this row is
+         * frozen at purchase because an invoice must say what was bought,
+         * but a link points at the catalogue as it is now. Null when the
+         * product has been withdrawn, and the line then renders as text
+         * instead of a link that 404s.
+         */
+        productSlug: sql<string | null>`(
+          SELECT p.slug FROM ${products} p
+          JOIN ${productVariants} v ON v.product_id = p.id
+          WHERE v.id = ${orderItems.variantId}
+            AND v.deleted_at IS NULL
+            AND p.status = 'active' AND p.deleted_at IS NULL
+          LIMIT 1
+        )`,
+      })
       .from(orderItems)
       .where(eq(orderItems.orderId, order.id))
       .orderBy(orderItems.createdAt),
@@ -165,6 +240,7 @@ export async function getOrderDetail(
       quantity: i.quantity,
       unitPrice: i.unitPrice,
       lineTotal: i.lineTotal,
+      productSlug: i.productSlug,
     })),
     history: history.map((h) => ({
       fromStatus: h.fromStatus,
@@ -315,6 +391,7 @@ export function serializeOrderSummary(order: OrderSummary) {
     currency: order.currency,
     grandTotal: toNumericString(order.grandTotal),
     itemCount: order.itemCount,
+    preview: order.preview,
     placedAt: order.placedAt?.toISOString() ?? null,
     reservationExpiresAt: order.reservationExpiresAt?.toISOString() ?? null,
     createdAt: order.createdAt.toISOString(),

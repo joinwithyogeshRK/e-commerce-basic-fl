@@ -40,6 +40,8 @@ type OrderDetail = {
     quantity: number;
     unitPrice: string;
     lineTotal: string;
+    /** Live catalogue slug, or null once the product is withdrawn. */
+    productSlug: string | null;
   }[];
   history: { fromStatus: string | null; toStatus: string; note: string | null; at: string }[];
 };
@@ -111,7 +113,11 @@ export default function OrderDetailView({
       {/* Where it has got to. Above the payment prompt, because a customer
           opening this page wants that answer before anything else. */}
       <div className="mt-7">
-        <OrderProgress status={order.status} history={order.history} />
+        <OrderProgress
+          status={order.status}
+          paymentStatus={order.paymentStatus}
+          history={order.history}
+        />
       </div>
 
       {awaitingPayment && (
@@ -166,22 +172,45 @@ export default function OrderDetailView({
                 {/* The photograph fills its frame rather than sitting inside
                     padding — a garment shot letterboxed in a bordered box is
                     what made this list read as a spreadsheet. */}
-                <div className="relative h-[104px] w-[80px] shrink-0 overflow-hidden rounded-card bg-surface-2">
-                  {item.imageUrl && (
-                    <Image
-                      src={item.imageUrl}
-                      alt={item.productTitle}
-                      fill
-                      sizes="80px"
-                      className="object-cover"
-                    />
-                  )}
-                </div>
+                {(() => {
+                  const art = (
+                    <span className="relative block h-[104px] w-[80px] shrink-0 overflow-hidden rounded-card bg-surface-2">
+                      {item.imageUrl && (
+                        <Image
+                          src={item.imageUrl}
+                          alt={item.productTitle}
+                          fill
+                          sizes="80px"
+                          className="object-cover transition-transform duration-500 ease-silk hover:scale-[1.05]"
+                        />
+                      )}
+                    </span>
+                  );
+                  return item.productSlug ? (
+                    <Link href={`/product/${item.productSlug}`} aria-label={`View ${item.productTitle}`}>
+                      {art}
+                    </Link>
+                  ) : (
+                    art
+                  );
+                })()}
 
                 <div className="min-w-0 flex-1">
-                  <p className="font-display text-[15.5px] font-bold uppercase tracking-tight text-ink-bright">
-                    {item.productTitle}
-                  </p>
+                  {/* Linked to the product as it is now, not to the snapshot.
+                      A withdrawn product has no slug and stays plain text —
+                      a link that 404s is worse than no link. */}
+                  {item.productSlug ? (
+                    <Link
+                      href={`/product/${item.productSlug}`}
+                      className="font-display text-[15.5px] font-bold uppercase tracking-tight text-ink-bright transition-colors hover:text-red"
+                    >
+                      {item.productTitle}
+                    </Link>
+                  ) : (
+                    <p className="font-display text-[15.5px] font-bold uppercase tracking-tight text-ink-bright">
+                      {item.productTitle}
+                    </p>
+                  )}
                   {Object.keys(item.options).length > 0 && (
                     <p className="mt-1.5 font-sans text-[13px] text-ink-dim">
                       {Object.entries(item.options)

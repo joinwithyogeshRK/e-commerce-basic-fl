@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ChevronRight, Clock } from 'lucide-react';
@@ -13,6 +14,14 @@ import { money } from '@/lib/format';
  * with no explanation assumes something is wrong.
  */
 
+export type PreviewItem = {
+  title: string;
+  imageUrl: string | null;
+  quantity: number;
+  /** Null when the product is no longer sold — then the title is not a link. */
+  slug: string | null;
+};
+
 export type OrderSummary = {
   orderNumber: string;
   status: string;
@@ -20,6 +29,7 @@ export type OrderSummary = {
   currency: string;
   grandTotal: string;
   itemCount: number;
+  preview: PreviewItem[];
   placedAt: string | null;
   reservationExpiresAt: string | null;
   createdAt: string;
@@ -86,69 +96,133 @@ export default function OrderHistoryView({
       </header>
 
       <ul className="mt-8 space-y-3">
-        {orders.map((order) => (
-          <li key={order.orderNumber}>
-            <Link
-              href={`/account/orders/${order.orderNumber}`}
-              className="group flex items-center gap-5 rounded-panel border border-line bg-surface px-5 py-5 transition-colors duration-300 ease-silk hover:border-line-bright hover:bg-surface-2 lg:px-6"
+        {orders.map((order) => {
+          const more = order.itemCount - order.preview.reduce((n, i) => n + i.quantity, 0);
+          return (
+            <li
+              key={order.orderNumber}
+              /* Not one big <a>. The row has to carry links to each product
+                 as well as to the order, and an anchor cannot contain
+                 anchors — the browser drops the inner ones, so the product
+                 titles would have rendered as links and navigated to the
+                 order instead. */
+              className="group rounded-panel border border-line bg-surface p-5 transition-colors duration-300 ease-silk hover:border-line-bright lg:p-6"
             >
-              {/* A quiet rail in the status colour. It gives the row a left
-                  edge to scan down, which a list of near-identical cards
-                  otherwise has none of. */}
-              <span
-                aria-hidden
-                className={`h-[46px] w-[3px] shrink-0 rounded-pill ${
-                  order.status === 'delivered'
-                    ? 'bg-white'
-                    : order.status === 'cancelled' || order.status === 'returned'
-                      ? 'bg-line-bright'
-                      : order.status === 'pending'
-                        ? 'bg-amber'
-                        : 'bg-ink-dim'
-                }`}
-              />
-
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="font-display text-[15px] font-bold uppercase tracking-tight text-ink-bright">
-                    {order.orderNumber}
-                  </span>
-                  <span
-                    className={`rounded-pill px-2.5 py-1 font-display text-[11px] font-bold uppercase tracking-label ${statusTone(order.status)}`}
-                  >
-                    {STATUS_LABEL[order.status] ?? order.status}
-                  </span>
-                </div>
-
-                <p className="mt-2 font-sans text-[13px] text-ink-dim">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <span
+                  aria-hidden
+                  className={`h-4 w-[3px] shrink-0 rounded-pill ${
+                    order.status === 'delivered'
+                      ? 'bg-white'
+                      : order.status === 'cancelled' || order.status === 'returned'
+                        ? 'bg-line-bright'
+                        : order.status === 'pending'
+                          ? 'bg-amber'
+                          : 'bg-ink-dim'
+                  }`}
+                />
+                <span
+                  className={`rounded-pill px-2.5 py-1 font-display text-[11px] font-bold uppercase tracking-label ${statusTone(order.status)}`}
+                >
+                  {STATUS_LABEL[order.status] ?? order.status}
+                </span>
+                <span className="font-sans text-[12.5px] text-ink-dim">
                   {new Date(order.placedAt ?? order.createdAt).toLocaleDateString('en-IN', {
-                    day: 'numeric', month: 'long', year: 'numeric',
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
                   })}
-                  {' · '}
-                  {order.itemCount} item{order.itemCount === 1 ? '' : 's'}
-                </p>
+                </span>
+                {/* The order number is reference data, not the headline. It
+                    moved off the first line because what a customer scans
+                    for is the garment, not an eight-character code. */}
+                <Link
+                  href={`/account/orders/${order.orderNumber}`}
+                  className="font-sans text-[12.5px] text-ink-faint underline-offset-4 transition-colors hover:text-ink-bright hover:underline"
+                >
+                  {order.orderNumber}
+                </Link>
+                <span className="ml-auto font-display text-[18px] font-bold tabular-nums text-ink-bright">
+                  {money(Number(order.grandTotal), order.currency)}
+                </span>
+              </div>
 
-                {/* Said once, on its own line, instead of a third chip in a
-                    row that already carries two. The chip above says the
-                    status; this says what the customer has to do about it. */}
+              {/* What was actually bought. */}
+              <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-3">
+                {order.preview.map((item, i) => {
+                  const art = (
+                    <span className="relative block h-[68px] w-[54px] shrink-0 overflow-hidden rounded-card bg-surface-2">
+                      {item.imageUrl && (
+                        <Image
+                          src={item.imageUrl}
+                          alt=""
+                          aria-hidden
+                          fill
+                          sizes="54px"
+                          className="object-cover transition-transform duration-500 ease-silk group-hover:scale-[1.04]"
+                        />
+                      )}
+                    </span>
+                  );
+                  return (
+                    <li key={`${item.title}-${i}`} className="flex items-center gap-3">
+                      {item.slug ? (
+                        <Link
+                          href={`/product/${item.slug}`}
+                          className="flex items-center gap-3"
+                          aria-label={`View ${item.title}`}
+                        >
+                          {art}
+                          <span className="font-display text-[13.5px] font-bold uppercase tracking-tight text-ink transition-colors hover:text-red">
+                            {item.title}
+                            {item.quantity > 1 && (
+                              <span className="ml-1.5 font-sans text-[12px] font-normal text-ink-faint">
+                                ×{item.quantity}
+                              </span>
+                            )}
+                          </span>
+                        </Link>
+                      ) : (
+                        <>
+                          {art}
+                          <span className="font-display text-[13.5px] font-bold uppercase tracking-tight text-ink-dim">
+                            {item.title}
+                            <span className="mt-0.5 block font-sans text-[11px] font-normal normal-case tracking-normal text-ink-faint">
+                              No longer sold
+                            </span>
+                          </span>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+
+                {more > 0 && (
+                  <li className="flex items-center font-sans text-[12.5px] text-ink-faint">
+                    +{more} more
+                  </li>
+                )}
+              </ul>
+
+              <div className="mt-4 flex items-center gap-4 border-t border-line-soft pt-4">
                 {order.paymentStatus === 'unpaid' && order.status === 'pending' && (
-                  <p className="mt-2 inline-flex items-center gap-1.5 font-sans text-[12px] text-amber">
+                  <p className="inline-flex items-center gap-1.5 font-sans text-[12px] text-amber">
                     <Clock size={12} aria-hidden /> Payment not completed
                   </p>
                 )}
+                <Link
+                  href={`/account/orders/${order.orderNumber}`}
+                  className="ml-auto inline-flex items-center gap-1 font-display text-[12.5px] font-bold uppercase tracking-label text-ink-dim transition-colors hover:text-ink-bright"
+                >
+                  {order.paymentStatus === 'unpaid' && order.status === 'pending'
+                    ? 'Complete payment'
+                    : 'View order'}
+                  <ChevronRight size={14} aria-hidden />
+                </Link>
               </div>
-
-              <p className="font-display text-[17px] font-bold tabular-nums text-ink-bright">
-                {money(Number(order.grandTotal), order.currency)}
-              </p>
-              <ChevronRight
-                size={17}
-                aria-hidden
-                className="shrink-0 text-ink-faint transition-transform duration-300 ease-silk group-hover:translate-x-0.5 group-hover:text-ink-bright"
-              />
-            </Link>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
 
       {pagination.pages > 1 && (

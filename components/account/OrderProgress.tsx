@@ -1,4 +1,4 @@
-import { Check, CreditCard, PackageCheck, Truck, Home, XCircle } from 'lucide-react';
+import { Check, Clock, CreditCard, PackageCheck, Truck, Home, XCircle } from 'lucide-react';
 
 /**
  * Where this order has got to.
@@ -21,6 +21,17 @@ import { Check, CreditCard, PackageCheck, Truck, Home, XCircle } from 'lucide-re
  * at "shipped" does not let us claim when it was confirmed unless the row
  * says so. A step with no recorded time shows the step and no time, which
  * is the honest version of "this happened, we did not log when".
+ *
+ * ── Why an unpaid order shows no progress at all ───────────────────────────
+ * Because it has made none. The order row exists and stock is held for it,
+ * but nothing is committed until the payment is verified — and the database
+ * enforces that: `ADMIN_ORDER_TRANSITIONS` lets a pending order go only to
+ * cancelled, so no member of staff can pack or ship one.
+ *
+ * An earlier version drew the first step as a filled tick labelled "Placed
+ * — we have your order", which read as success and quite reasonably had
+ * someone ask how an order could be placed without paying. The step is now
+ * an open amber ring with a clock, and says what is actually outstanding.
  *
  * ── What is deliberately missing ───────────────────────────────────────────
  * "Out for delivery". It is a courier scan, not one of our statuses, and it
@@ -91,9 +102,11 @@ const when = (iso: string) =>
 
 export default function OrderProgress({
   status,
+  paymentStatus,
   history,
 }: {
   status: string;
+  paymentStatus: string;
   history: { toStatus: string; at: string }[];
 }) {
   /* An order that stopped. No ladder — a progress bar implies progress. */
@@ -119,6 +132,9 @@ export default function OrderProgress({
 
   const current = Math.max(0, stepIndexFor(status));
 
+  /** Nothing is committed until the payment clears. */
+  const unpaid = status === 'pending' && paymentStatus !== 'paid';
+
   /** The first time this step's status was recorded, if it ever was. */
   const reachedAt = (step: Step): string | null => {
     const row = history.find((h) => step.matches.includes(h.toStatus));
@@ -141,7 +157,7 @@ export default function OrderProgress({
           className="absolute top-[21px] h-[2px] rounded-pill bg-white transition-[width] duration-700 ease-silk"
           style={{
             left: '10%',
-            width: `${(current / (STEPS.length - 1)) * 80}%`,
+            width: `${(unpaid ? 0 : current / (STEPS.length - 1)) * 80}%`,
           }}
         />
 
@@ -153,8 +169,10 @@ export default function OrderProgress({
            * though something is still outstanding.
            */
           const finished = status === 'delivered' && i === STEPS.length - 1;
-          const done = i < current || finished;
+          const done = (i < current || finished) && !unpaid;
           const active = i === current && !finished;
+          /** The step the order is stuck on for want of a payment. */
+          const waiting = unpaid && i === current;
           const at = reachedAt(step);
           const Icon = step.icon;
 
@@ -165,13 +183,19 @@ export default function OrderProgress({
                   'flex h-[42px] w-[42px] items-center justify-center rounded-full border-2 transition-colors duration-500',
                   done
                     ? 'border-white bg-white text-black'
-                    : active
-                      ? 'border-amber bg-amber text-black'
-                      : 'border-line-bright bg-base text-ink-faint',
+                    : waiting
+                      ? // Open ring, not filled: this step has been reached
+                        // but not completed, and a solid disc reads as done.
+                        'border-amber bg-transparent text-amber'
+                      : active
+                        ? 'border-amber bg-amber text-black'
+                        : 'border-line-bright bg-base text-ink-faint',
                 ].join(' ')}
               >
                 {done ? (
                   <Check size={19} strokeWidth={3} aria-hidden />
+                ) : waiting ? (
+                  <Clock size={18} strokeWidth={2.4} aria-hidden />
                 ) : (
                   <Icon size={18} strokeWidth={2.2} aria-hidden />
                 )}
@@ -194,7 +218,11 @@ export default function OrderProgress({
                     finished ? 'text-ink-dim' : 'text-amber'
                   }`}
                 >
-                  {status === 'partially_shipped' ? 'Part of it is on its way' : step.blurb}
+                  {waiting
+                    ? 'Not confirmed until paid'
+                    : status === 'partially_shipped'
+                      ? 'Part of it is on its way'
+                      : step.blurb}
                 </p>
               )}
 
@@ -205,7 +233,13 @@ export default function OrderProgress({
               {/* Screen readers get the state as words; the colour and the
                   tick are not available to them. */}
               <span className="sr-only">
-                {done ? 'completed' : active ? 'current step' : 'not yet reached'}
+                {done
+                  ? 'completed'
+                  : waiting
+                    ? 'reached, waiting for payment'
+                    : active
+                      ? 'current step'
+                      : 'not yet reached'}
               </span>
             </li>
           );
