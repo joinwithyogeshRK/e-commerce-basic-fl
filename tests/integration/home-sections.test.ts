@@ -5,8 +5,12 @@ import {
   DEFAULT_SECTIONS,
   HOME_SECTION_CONFIG,
   HOME_SECTION_KINDS,
+  createHomeSection,
+  deleteHomeSection,
   listHomeSections,
   parseSection,
+  reorderHomeSections,
+  updateHomeSection,
   seedHomeSections,
   homeSectionsConfigured,
 } from '@/modules/platform/home-sections';
@@ -129,5 +133,101 @@ describe('every kind is complete', () => {
         image: '/a.jpg',
       }).success
     ).toBe(false);
+  });
+});
+
+describe('editing the arrangement', () => {
+  it('appends a new section after the last one', async () => {
+    await seedHomeSections(null);
+    const before = await listHomeSections({ includeHidden: true });
+
+    const added = await createHomeSection(
+      { kind: 'marquee', config: { items: ['new'] } },
+      null
+    );
+
+    expect(added.position).toBe(before.length);
+    const after = await listHomeSections({ includeHidden: true });
+    expect(after[after.length - 1].id).toBe(added.id);
+  });
+
+  /**
+   * The regression this guards: positions are UNIQUE, so appending at
+   * `count` collides with an existing row the moment anything has been
+   * deleted. `max + 1` does not.
+   */
+  it('appends cleanly after a section has been deleted from the middle', async () => {
+    await seedHomeSections(null);
+    const sections = await listHomeSections({ includeHidden: true });
+    await deleteHomeSection(sections[3].id);
+
+    await expect(
+      createHomeSection({ kind: 'marquee', config: { items: ['after a gap'] } }, null)
+    ).resolves.toBeTruthy();
+  });
+
+  it('refuses a config that does not fit the kind', async () => {
+    await expect(
+      createHomeSection({ kind: 'marquee', config: { items: [] } }, null)
+    ).rejects.toThrow();
+  });
+
+  it('updates a config and reads it back parsed', async () => {
+    const created = await createHomeSection(
+      { kind: 'reviews', config: { title: 'Before' } },
+      null
+    );
+    const updated = await updateHomeSection(created.id, { config: { title: 'After' } }, null);
+    expect(updated?.config).toMatchObject({ title: 'After' });
+  });
+
+  it('refuses an update whose config does not fit the stored kind', async () => {
+    const created = await createHomeSection({ kind: 'reviews', config: { title: 'x' } }, null);
+    await expect(
+      updateHomeSection(created.id, { config: { items: ['wrong kind'] } }, null)
+    ).rejects.toThrow();
+  });
+
+  it('hides and shows without touching the config', async () => {
+    const created = await createHomeSection({ kind: 'reviews', config: { title: 'x' } }, null);
+    const hidden = await updateHomeSection(created.id, { isVisible: false }, null);
+    expect(hidden?.isVisible).toBe(false);
+    expect(hidden?.config).toMatchObject({ title: 'x' });
+  });
+
+  it('returns null for a section that is not there', async () => {
+    expect(
+      await updateHomeSection('00000000-0000-4000-8000-000000000000', { isVisible: true }, null)
+    ).toBeNull();
+  });
+});
+
+describe('reordering', () => {
+  /**
+   * Swapping two adjacent sections is the case that breaks a naive
+   * implementation: writing the new positions directly puts two rows in one
+   * slot the instant the first UPDATE lands, and UNIQUE refuses it.
+   */
+  it('swaps two adjacent sections', async () => {
+    await seedHomeSections(null);
+    const before = await listHomeSections({ includeHidden: true });
+    const ids = before.map((s) => s.id);
+    [ids[0], ids[1]] = [ids[1], ids[0]];
+
+    const after = await reorderHomeSections(ids, null);
+    expect(after.map((s) => s.id)).toEqual(ids);
+    expect(after[0].kind).toBe(before[1].kind);
+    expect(after[1].kind).toBe(before[0].kind);
+  });
+
+  it('reverses the whole page', async () => {
+    await seedHomeSections(null);
+    const before = await listHomeSections({ includeHidden: true });
+    const reversed = [...before].reverse().map((s) => s.id);
+
+    const after = await reorderHomeSections(reversed, null);
+    expect(after.map((s) => s.id)).toEqual(reversed);
+    // Positions are still 0..n-1 with no gaps, so the next append is safe.
+    expect(after.map((s) => s.position)).toEqual(after.map((_, i) => i));
   });
 });

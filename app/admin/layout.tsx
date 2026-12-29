@@ -68,6 +68,7 @@ const DESTINATIONS: (AdminNavItem & { permission: string })[] = [
   { href: '/admin/categories', label: 'Categories', group: 'Catalogue', permission: PERMISSIONS.CATEGORY_WRITE },
   { href: '/admin/brands', label: 'Brands', group: 'Catalogue', permission: PERMISSIONS.BRAND_WRITE },
   { href: '/admin/reviews', label: 'Reviews', group: 'Catalogue', permission: PERMISSIONS.REVIEW_MODERATE },
+  { href: '/admin/home', label: 'Home page', group: 'Growth', permission: PERMISSIONS.SETTINGS_WRITE },
   { href: '/admin/promotions', label: 'Promotions', group: 'Growth', permission: PERMISSIONS.PROMOTION_WRITE },
   { href: '/admin/reports', label: 'Reports', group: 'Growth', permission: PERMISSIONS.REPORT_READ },
   { href: '/admin/users', label: 'Users', group: 'Administration', permission: PERMISSIONS.USER_READ_ANY },
