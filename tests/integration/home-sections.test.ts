@@ -15,6 +15,7 @@ import {
   homeSectionsConfigured,
 } from '@/modules/platform/home-sections';
 import { teardown } from '../helpers/db';
+import { listProductCardsBySlugs } from '@/modules/catalog/repository';
 
 /**
  * Phase 1: the home page is a list of rows, and an empty list is not an
@@ -229,5 +230,153 @@ describe('reordering', () => {
     expect(after.map((s) => s.id)).toEqual(reversed);
     // Positions are still 0..n-1 with no gaps, so the next append is safe.
     expect(after.map((s) => s.position)).toEqual(after.map((_, i) => i));
+  });
+});
+
+describe('choosing what goes in a section', () => {
+  it('accepts an explicit list of category tiles', async () => {
+    const section = await createHomeSection(
+      {
+        kind: 'category_band',
+        config: {
+          eyebrow: 'Shop by',
+          tiles: [
+            { categorySlug: 'mens-training', label: 'Men Training', image: '/a.jpg' },
+            { categorySlug: 'womens-knitwear' },
+          ],
+        },
+      },
+      null
+    );
+    expect(section.config).toMatchObject({
+      tiles: [
+        { categorySlug: 'mens-training', label: 'Men Training', image: '/a.jpg' },
+        { categorySlug: 'womens-knitwear' },
+      ],
+    });
+  });
+
+  it('keeps hand-picked products in the order they were picked', async () => {
+    const picked = ['oak-linen-shirt', 'lambswool-scarf', 'anchor-jogger'];
+    const section = await createHomeSection(
+      {
+        kind: 'product_grid',
+        config: {
+          title: 'Picked by us',
+          ctaLabel: 'See more',
+          ctaHref: '/shop',
+          source: 'manual',
+          productSlugs: picked,
+          limit: 5,
+        },
+      },
+      null
+    );
+    // Order is the merchandising decision; a Set or an IN query would lose it.
+    expect((section.config as { productSlugs: string[] }).productSlugs).toEqual(picked);
+  });
+
+  it('pins a grid to one collection', async () => {
+    const section = await createHomeSection(
+      {
+        kind: 'product_grid',
+        config: {
+          title: 'Winter',
+          ctaLabel: 'All of it',
+          ctaHref: '/collections/winter-essentials',
+          source: 'collection',
+          collectionSlug: 'winter-essentials',
+          limit: 4,
+        },
+      },
+      null
+    );
+    expect(section.config).toMatchObject({ source: 'collection', collectionSlug: 'winter-essentials' });
+  });
+
+  it('pins the spotlight to one product', async () => {
+    const section = await createHomeSection(
+      { kind: 'spotlight', config: { eyebrow: 'In focus', productSlug: 'oak-linen-shirt' } },
+      null
+    );
+    expect(section.config).toMatchObject({ productSlug: 'oak-linen-shirt' });
+  });
+
+  it('refuses more picks than the grid can draw', async () => {
+    await expect(
+      createHomeSection(
+        {
+          kind: 'product_grid',
+          config: {
+            title: 'Too many',
+            ctaLabel: 'x',
+            ctaHref: '/shop',
+            source: 'manual',
+            productSlugs: Array.from({ length: 13 }, (_, i) => `p-${i}`),
+          },
+        },
+        null
+      )
+    ).rejects.toThrow();
+  });
+
+  it('refuses more tiles than the band can draw', async () => {
+    await expect(
+      createHomeSection(
+        {
+          kind: 'category_band',
+          config: { tiles: Array.from({ length: 9 }, (_, i) => ({ categorySlug: `c-${i}` })) },
+        },
+        null
+      )
+    ).rejects.toThrow();
+  });
+});
+
+describe('hand-picked products resolve by slug, not by search', () => {
+  /**
+   * The regression. Hand-picked sections store slugs, and the first
+   * implementation resolved them through full-text search —
+   * `websearch_to_tsquery('field-oversized-hoodie')` does not match the
+   * product titled "Field Oversized Hoodie", so every hand-picked row
+   * rendered empty on the live page.
+   */
+  /** A product only a customer can see counts; `liveProduct()` excludes
+   *  drafts, so a fixture has to be published before it is pickable. */
+  const livePiece = async (title: string) => {
+    const { createProductFixture } = await import('../helpers/db');
+    const { publishProduct } = await import('@/modules/catalog/product-service');
+    const made = await createProductFixture({ title, variants: 1 });
+    await publishProduct(made.id, made.version, null);
+    return made;
+  };
+
+  it('finds a product by its exact slug', async () => {
+    const made = await livePiece('Field Oversized Hoodie');
+
+    const found = await listProductCardsBySlugs([made.slug]);
+    expect(found).toHaveLength(1);
+    expect(found[0].slug).toBe(made.slug);
+  });
+
+  it('returns them in the order asked for, not the order the database likes', async () => {
+    const a = await livePiece('Alpha Piece');
+    const b = await livePiece('Beta Piece');
+    const c = await livePiece('Gamma Piece');
+
+    const asked = [c.slug, a.slug, b.slug];
+    const found = await listProductCardsBySlugs(asked);
+    expect(found.map((p) => p.slug)).toEqual(asked);
+  });
+
+  it('drops a slug that no longer exists rather than failing', async () => {
+    const made = await livePiece('Still Here');
+
+    const found = await listProductCardsBySlugs([made.slug, 'sold-and-withdrawn']);
+    expect(found.map((p) => p.slug)).toEqual([made.slug]);
+  });
+
+  it('asks the database nothing when nothing is picked', async () => {
+    expect(await listProductCardsBySlugs([])).toEqual([]);
   });
 });

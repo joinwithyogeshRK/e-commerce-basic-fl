@@ -797,6 +797,48 @@ export async function commonestPrice(exec: Executor = db()): Promise<Minor | nul
   return top ? (Math.round(Number(top.p) * 100) as Minor) : null;
 }
 
+/**
+ * Cards for an explicit list of slugs, in the order asked for.
+ *
+ * ── Why this exists rather than a search ───────────────────────────────────
+ * Hand-picked sections store slugs, and the first implementation resolved
+ * them through full-text search — which does not work: `websearch_to_tsquery`
+ * on "field-oversized-hoodie" does not match the product titled "Field
+ * Oversized Hoodie", so a hand-picked row rendered empty. A slug is an exact
+ * key and deserves an exact lookup.
+ *
+ * ── Why the order is restored in JavaScript ────────────────────────────────
+ * Postgres returns rows in whatever order suits it; `IN` promises nothing.
+ * The order here IS the merchandising decision, so it is reimposed against
+ * the list that was asked for. Slugs that no longer exist simply drop out,
+ * which is why the result can be shorter than the request.
+ */
+export async function listProductCardsBySlugs(
+  slugs: string[],
+  exec: Executor = db()
+): Promise<ProductCard[]> {
+  if (slugs.length === 0) return [];
+  const d = exec as ReturnType<typeof getDb>;
+
+  const rows = await d
+    .select({
+      ...cardColumns,
+      primaryImageUrl: primaryImage,
+      secondaryImageUrl: secondaryImage,
+      swatchHexes,
+      variants: cardVariants,
+      available: availableToSell,
+      unitsSold,
+      primaryImageAlt: primaryImageAlt,
+      compareAtPrice: cardCompareAt,
+    })
+    .from(products)
+    .where(and(liveProduct(), inArray(products.slug, slugs)));
+
+  const bySlug = new Map(rows.map((r) => [r.slug as string, toCard(r)]));
+  return slugs.map((s) => bySlug.get(s)).filter((c): c is ProductCard => c !== undefined);
+}
+
 export async function listProducts(
   query: ProductListQuery,
   exec: Executor = db()

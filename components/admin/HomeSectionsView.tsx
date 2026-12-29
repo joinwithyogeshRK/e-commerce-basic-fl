@@ -26,12 +26,22 @@ import HomeSectionForm from '@/components/admin/HomeSectionForm';
  * twelve does not need a drag surface.
  */
 
+export type PickerOptions = {
+  categories: { slug: string; name: string }[];
+  collections: { slug: string; title: string }[];
+};
+
 type Props = {
   initialSections: HomeSection[];
   initialConfigured: boolean;
-};
+} & PickerOptions;
 
-export default function HomeSectionsView({ initialSections, initialConfigured }: Props) {
+export default function HomeSectionsView({
+  initialSections,
+  initialConfigured,
+  categories,
+  collections,
+}: Props) {
   const [sections, setSections] = useState(initialSections);
   const [configured, setConfigured] = useState(initialConfigured);
   const [busy, setBusy] = useState(false);
@@ -213,7 +223,11 @@ export default function HomeSectionsView({ initialSections, initialConfigured }:
 
             {editing === section.id && (
               <div className="border-t border-line px-5 py-5">
-                <HomeSectionForm section={section} onSaved={saved} />
+                <HomeSectionForm
+                  section={section}
+                  onSaved={saved}
+                  options={{ categories, collections }}
+                />
               </div>
             )}
           </li>

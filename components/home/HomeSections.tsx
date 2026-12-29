@@ -1,5 +1,6 @@
 import { money } from '@/lib/format';
 import { loadShopData, parseQuery } from '@/modules/catalog/page-data';
+import { listProductCardsBySlugs } from '@/modules/catalog/repository';
 import type { HomeSection } from '@/modules/platform/home-sections';
 import type { ProductCardData } from '@/components/shop/ProductCard';
 import Hero from '@/components/home/Hero';
@@ -82,17 +83,10 @@ async function gridProducts(
 
   if (source === 'manual') {
     if (config.productSlugs.length === 0) return [];
-    const found = await Promise.all(
-      config.productSlugs
-        .slice(0, limit)
-        .map((slug) => loadShopData(parseQuery({}, { q: slug, limit: 1 })))
-    );
-    const picked: ProductCardData[] = [];
-    found.forEach((r, i) => {
-      const hit = r.products.find((p) => p.slug === config.productSlugs[i]);
-      if (hit) picked.push(hit);
-    });
-    return picked;
+    // An exact lookup, not a search. Searching for "field-oversized-hoodie"
+    // does not find the product titled "Field Oversized Hoodie", so the
+    // first version of this rendered every hand-picked row empty.
+    return listProductCardsBySlugs(config.productSlugs.slice(0, limit));
   }
 
   const query =
@@ -210,17 +204,11 @@ async function renderSection(section: HomeSection) {
     }
 
     case 'spotlight': {
-      const data = await loadShopData(
-        parseQuery(
-          {},
-          section.config.productSlug
-            ? { q: section.config.productSlug, limit: 1 }
-            : { sort: 'newest', limit: 1 }
-        )
-      );
+      // Same reasoning as the hand-picked grid: a pinned slug is an exact
+      // key, and resolving it through search finds nothing.
       const product = section.config.productSlug
-        ? data.products.find((p) => p.slug === section.config.productSlug)
-        : data.products[0];
+        ? (await listProductCardsBySlugs([section.config.productSlug]))[0]
+        : (await loadShopData(parseQuery({}, { sort: 'newest', limit: 1 }))).products[0];
       if (!product) return null;
       return (
         <Spotlight

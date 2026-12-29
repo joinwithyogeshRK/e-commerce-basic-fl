@@ -6,6 +6,8 @@ import {
   HOME_SECTION_CONFIG,
   type HomeSection,
 } from '@/modules/platform/home-sections-meta';
+import type { PickerOptions } from '@/components/admin/HomeSectionsView';
+import ProductPicker from '@/components/admin/ProductPicker';
 
 /**
  * The editor for one section.
@@ -18,8 +20,16 @@ import {
  *
  * It is deliberately not a general-purpose schema renderer — it handles the
  * shapes these configs actually use (string, number, boolean, enum, and an
- * array of small objects) and nothing else. Phase 3 replaces the slug text
- * boxes with real category and product pickers.
+ * array of small objects) and nothing else.
+ *
+ * ── Why some string fields are not text boxes ──────────────────────────────
+ * A field called `categorySlug` is a reference, not free text. Typed by
+ * hand it is a silent 404 waiting to happen: the section saves, the page
+ * renders, and the tile links nowhere. So fields whose names end in
+ * `categorySlug`, `collectionSlug`, `productSlug` or `productSlugs` are
+ * drawn as pickers over what actually exists. The schema still only knows
+ * it is a string — the picker is a presentation choice, which is why it
+ * lives here and not in the schema.
  *
  * ── Why it validates before sending ────────────────────────────────────────
  * The server validates too, and that is the boundary that matters. Doing it
@@ -98,9 +108,11 @@ const label = (key: string) =>
 export default function HomeSectionForm({
   section,
   onSaved,
+  options,
 }: {
   section: HomeSection;
   onSaved: (section: HomeSection) => void;
+  options: PickerOptions;
 }) {
   const schema = HOME_SECTION_CONFIG[section.kind];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -147,6 +159,7 @@ export default function HomeSectionForm({
             name={key}
             kind={kind}
             value={draft[key]}
+            options={options}
             onChange={(v) => set(key, v)}
           />
         ))}
@@ -166,18 +179,70 @@ export default function HomeSectionForm({
   );
 }
 
+/** Which reference, if any, this field name denotes. */
+function referenceKind(name: string): 'category' | 'collection' | 'product' | 'products' | null {
+  if (/categorySlug$/i.test(name)) return 'category';
+  if (/collectionSlug$/i.test(name)) return 'collection';
+  if (/productSlugs$/i.test(name)) return 'products';
+  if (/productSlug$/i.test(name)) return 'product';
+  return null;
+}
+
 function Field({
   name,
   kind,
   value,
+  options,
   onChange,
 }: {
   name: string;
   kind: FieldKind;
   value: unknown;
+  options: PickerOptions;
   onChange: (v: unknown) => void;
 }) {
   const wide = kind.t === 'objectArray' || kind.t === 'stringArray' || kind.t === 'string';
+  const ref = referenceKind(name);
+
+  /* A reference to something in the catalogue: pick it, do not type it. */
+  if (ref === 'category' || ref === 'collection') {
+    const list =
+      ref === 'category'
+        ? options.categories.map((c) => ({ value: c.slug, label: c.name }))
+        : options.collections.map((c) => ({ value: c.slug, label: c.title }));
+    return (
+      <label className="block">
+        <span className="label">{label(name)}</span>
+        <select
+          value={String(value ?? '')}
+          onChange={(e) => onChange(e.target.value || undefined)}
+          className="field mt-1.5"
+        >
+          <option value="">
+            {kind.optional ? 'None — choose automatically' : 'Choose…'}
+          </option>
+          {list.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+
+  if (ref === 'product' || ref === 'products') {
+    return (
+      <div className={ref === 'products' ? 'sm:col-span-2' : ''}>
+        <p className="label">{label(name)}</p>
+        <ProductPicker
+          multiple={ref === 'products'}
+          value={value as string | string[] | undefined}
+          onChange={onChange}
+        />
+      </div>
+    );
+  }
 
   if (kind.t === 'boolean') {
     return (
@@ -252,24 +317,23 @@ function Field({
         <div className="mt-2 space-y-2">
           {rows.map((row, i) => (
             <div key={i} className="flex flex-wrap items-end gap-2 rounded-card border border-line p-3">
-              {kind.fields.map(([k, f]) => (
-                <label key={k} className="block">
-                  <span className="text-[11px] text-ink-muted">{label(k)}</span>
-                  <input
-                    type={f.t === 'number' ? 'number' : 'text'}
-                    value={String(row[k] ?? '')}
-                    onChange={(e) => {
-                      const next = [...rows];
-                      next[i] = {
-                        ...row,
-                        [k]: e.target.value === '' ? undefined : f.t === 'number' ? Number(e.target.value) : e.target.value,
-                      };
-                      onChange(next);
-                    }}
-                    className="field mt-1 w-48"
+              {kind.fields.map(([k, f]) => {
+                const write = (v: unknown) => {
+                  const next = [...rows];
+                  next[i] = { ...row, [k]: v };
+                  onChange(next);
+                };
+                return (
+                  <Field
+                    key={k}
+                    name={k}
+                    kind={f}
+                    value={row[k]}
+                    options={options}
+                    onChange={write}
                   />
-                </label>
-              ))}
+                );
+              })}
               <button
                 type="button"
                 onClick={() => onChange(rows.filter((_, j) => j !== i))}
