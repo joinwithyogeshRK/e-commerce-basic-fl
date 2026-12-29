@@ -337,6 +337,8 @@ describe('a delivery charge is never applied to a bag in another currency', () =
 
   const line = (currency: string) => ({
     variantId: randomUUID(),
+    productId: randomUUID(),
+    variantTitle: null,
     productSlug: 'x',
     productTitle: 'X',
     sku: 'X',

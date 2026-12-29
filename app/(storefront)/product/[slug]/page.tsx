@@ -112,7 +112,10 @@ export default async function ProductPage({ params }: { params: Promise<Params> 
       {/* The brand band. Reused rather than rewritten — it already refuses
           the reference's "worn by 100,000+", which is a fact about their
           business and not ours. */}
-      <Editorial />
+      <Editorial
+        headline="Room to move. Space to be."
+        body="Relaxed through the shoulder, clean at the hem, cut so the garment moves before you have to think about it. Every piece is made in a short run and checked by hand before it ships."
+      />
 
       <div className="border-t border-line">
         <ProductSection eyebrow="Recommended" title="You may also like" products={related} />

@@ -1,5 +1,6 @@
 import { relations, sql } from 'drizzle-orm';
 import {
+  boolean,
   check,
   index,
   integer,
@@ -289,3 +290,73 @@ export const reviewsRelations = relations(reviews, ({ one, many }) => ({
   user: one(users, { fields: [reviews.userId], references: [users.id] }),
   images: many(reviewImages),
 }));
+
+/* ------------------------------------------------------------------ *
+ *  Home page composition
+ * ------------------------------------------------------------------ */
+
+/**
+ * The kinds of band the home page can be built from.
+ *
+ * A closed enum rather than free text, because each kind has its own config
+ * schema and its own renderer. An unknown kind would be a row the storefront
+ * cannot draw, and the honest alternative to refusing it at the database
+ * boundary is discovering it at render time on a live page.
+ */
+export const homeSectionKindEnum = pgEnum('home_section_kind', [
+  'hero',
+  'category_band',
+  'promo_banner',
+  'product_grid',
+  'spotlight',
+  'discover',
+  'reviews',
+  'feed',
+  'editorial',
+  'style_pills',
+  'marquee',
+]);
+
+/**
+ * One band on the home page, in order.
+ *
+ * ── Why a table and not another store_settings row ─────────────────────────
+ * The checkout policy and the bundle offer are each a single value an
+ * operator edits. This is a list whose length, order and membership all
+ * change — a merchandiser adds a second product grid for a sale, moves the
+ * feed above the editorial, hides the hero for a week. Rows reorder and
+ * delete cleanly; a JSON array in one cell does not, and two people editing
+ * different sections would overwrite each other wholesale.
+ *
+ * ── Why `config` is jsonb and not columns ──────────────────────────────────
+ * Because the eleven kinds share almost no fields. A table with every
+ * section's columns side by side would be mostly nulls, and adding a kind
+ * would mean a migration. The shape is still enforced — one zod schema per
+ * kind, applied on the way in and on the way out — so the looseness is in
+ * the storage, not in the contract.
+ *
+ * ── Why an empty table is not an empty page ────────────────────────────────
+ * `listHomeSections` falls back to the built-in arrangement when no rows
+ * exist. A fresh deployment, or one where someone deletes every row, shows
+ * the page it shipped with rather than nothing at all.
+ */
+export const homeSections = pgTable(
+  'home_sections',
+  {
+    id: primaryId(),
+    kind: homeSectionKindEnum('kind').notNull(),
+    /** Ascending. Gaps are fine; only the order matters. */
+    position: integer('position').notNull().default(0),
+    isVisible: boolean('is_visible').notNull().default(true),
+    /** Validated against the schema for `kind`, never trusted raw. */
+    config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
+    updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [
+    index('home_sections_order_idx').on(t.position),
+    // Drawing order must be total, or two sections with the same position
+    // swap places between requests and the page shuffles on reload.
+    uniqueIndex('home_sections_position_uq').on(t.position),
+  ]
+);

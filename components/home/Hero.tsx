@@ -12,7 +12,25 @@ import { site } from '@/lib/site';
  *
  * The red full stop is the one place red appears without a price behind it.
  */
-export default function Hero() {
+export default function Hero({
+  eyebrow,
+  headlineLead,
+  headlineAccent,
+  subhead,
+  note,
+  ctaLabel,
+  ctaHref,
+}: {
+  eyebrow?: string;
+  /** The plain half of the headline. */
+  headlineLead: string;
+  /** The highlighted half, drawn with the marker treatment. */
+  headlineAccent?: string;
+  subhead?: string;
+  note?: string;
+  ctaLabel?: string;
+  ctaHref?: string;
+}) {
   return (
     <section className="relative isolate overflow-hidden border-b border-line-soft bg-black">
       {/* Two swells rather than one, offset and different sizes, so the
@@ -29,26 +47,29 @@ export default function Hero() {
 
       <div className="above-bloom shell flex min-h-[420px] flex-col items-center justify-center py-20 text-center lg:min-h-[460px]">
         <p className="mb-6 font-sans text-[12px] uppercase tracking-wide3 text-ink-dim">
-          {site.name}
+          {eyebrow ?? site.name}
         </p>
 
         <h1 className="font-display text-[clamp(2.75rem,9vw,5.6rem)] font-bold uppercase leading-[0.95] tracking-[0.015em] text-white">
-          Built to be <span className="marked">worn hard</span>
+          {headlineLead}
+          {headlineAccent && (
+            <>
+              {' '}
+              <span className="marked">{headlineAccent}</span>
+            </>
+          )}
           <span className="text-red">.</span>
         </h1>
 
-        <p className="mt-7 font-display text-[clamp(1rem,2.4vw,1.35rem)] font-bold text-ink-bright">
-          Engineered fabrics · Considered fit · Short runs
-        </p>
-        <p className="mt-1.5 font-sans text-[14px] text-ink-dim">
-          Made to outlast the season you bought it in.
-        </p>
+        {subhead && (
+          <p className="mt-7 font-display text-[clamp(1rem,2.4vw,1.35rem)] font-bold text-ink-bright">
+            {subhead}
+          </p>
+        )}
+        {note && <p className="mt-1.5 font-sans text-[14px] text-ink-dim">{note}</p>}
 
-        <Link
-          href="/shop"
-          className="btn-ghost mt-9"
-        >
-          Shop the range
+        <Link href={ctaHref ?? '/shop'} className="btn-ghost mt-9">
+          {ctaLabel ?? 'Shop the range'}
           <ArrowRight size={16} strokeWidth={2.25} />
         </Link>
       </div>

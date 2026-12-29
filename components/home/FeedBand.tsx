@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import { feed } from '@/lib/site';
+import { feed as bundledFeed } from '@/lib/site';
 
 /**
  * Closing image band — the row advances one tile at a time, and whichever
@@ -43,8 +43,16 @@ const DWELL = 1100;
 /** How long the travel between tiles takes. Matches the CSS transition. */
 const TRAVEL = 700;
 
-export default function FeedBand({ title }: { title: string }) {
+export default function FeedBand({
+  title,
+  images,
+}: {
+  title: string;
+  /** The photographs, in order. Falls back to the bundled set when empty. */
+  images?: readonly { src: string; alt: string }[];
+}) {
   const trackRef = useRef<HTMLDivElement>(null);
+  const feed = images && images.length > 0 ? images : bundledFeed;
   const tiles = Array.from({ length: COPIES }, () => feed).flat();
 
   /** Where the real sequence starts, so there is runway on both sides. */

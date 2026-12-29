@@ -9,8 +9,10 @@ import Link from 'next/link';
  */
 export default function StylePills({
   collections,
+  title,
 }: {
   collections: { slug: string; title: string; productCount: number }[];
+  title?: string;
 }) {
   const live = collections.filter((c) => c.productCount > 0);
   if (live.length === 0) return null;
@@ -19,7 +21,7 @@ export default function StylePills({
     <section className="border-t border-line bg-black py-16 lg:py-24">
       <div className="shell reveal text-center">
         <h2 className="font-display text-d-sm font-bold uppercase text-ink-bright sm:text-d-lg">
-          Find your fit
+          {title ?? 'Find your fit'}
         </h2>
         <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
           {live.map((c) => (

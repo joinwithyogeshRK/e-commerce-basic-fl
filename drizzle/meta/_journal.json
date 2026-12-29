@@ -106,6 +106,13 @@
       "when": 1797848576849,
       "tag": "0014_store_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798528866351,
+      "tag": "0015_salty_zuras",
+      "breakpoints": true
     }
   ]
 }
