@@ -109,7 +109,7 @@ export default function FeedBand({
       return () => window.clearTimeout(id);
     }
     centre(active, true);
-  }, [active, centre]);
+  }, [active, centre, feed.length]);
 
   // Put the first tile in the middle before the first paint, so the row is
   // never seen scrolled to its own start.
