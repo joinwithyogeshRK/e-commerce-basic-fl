@@ -292,6 +292,7 @@ describe('an unpriced courier delivery never becomes free', () => {
     const policy = {
       shipping: { mode: 'courier' as const },
       tax: { mode: 'none' as const },
+      currency: 'INR',
       configured: true,
       missing: [],
     };
@@ -302,6 +303,7 @@ describe('an unpriced courier delivery never becomes free', () => {
     const policy = {
       shipping: { mode: 'courier' as const },
       tax: { mode: 'none' as const },
+      currency: 'INR',
       configured: true,
       missing: [],
     };
@@ -314,11 +316,51 @@ describe('an unpriced courier delivery never becomes free', () => {
     const policy = {
       shipping: { mode: 'flat' as const, amount: minor(4900) },
       tax: { mode: 'none' as const },
+      currency: 'INR',
       configured: true,
       missing: [],
     };
     // Applied unconditionally by callers, so it must be a no-op for every
     // mode that is already a number.
     expect(resolveShipping(policy, minor(9999))).toEqual(policy);
+  });
+});
+
+describe('a delivery charge is never applied to a bag in another currency', () => {
+  const policy = {
+    shipping: { mode: 'flat' as const, amount: minor(9900) },
+    tax: { mode: 'none' as const },
+    currency: 'INR',
+    configured: true,
+    missing: [],
+  };
+
+  const line = (currency: string) => ({
+    variantId: randomUUID(),
+    productSlug: 'x',
+    productTitle: 'X',
+    sku: 'X',
+    options: {},
+    imageUrl: null,
+    quantity: 1,
+    unitPrice: minor(8800),
+    lineSubtotal: minor(8800),
+    currency,
+  });
+
+  it('prices a bag that matches', () => {
+    const totals = computeTotals([line('INR')], policy);
+    expect(totals.shippingTotal).toBe(9900);
+    expect(totals.grandTotal).toBe(8800 + 9900);
+  });
+
+  /**
+   * The regression. A flat charge configured as 9900 — ₹99 — used to be
+   * added to a bag of dollars, because `Minor` is a bare integer and nothing
+   * compared it against the bag. That produced "$88.00 + $99.00 = $187.00",
+   * which is what twelve orders in the production database look like.
+   */
+  it('refuses a bag priced in something else', () => {
+    expect(() => computeTotals([line('USD')], policy)).toThrow(/priced in USD/i);
   });
 });

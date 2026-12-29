@@ -223,8 +223,14 @@ describe('the money path refuses a mixed line set outright', () => {
     await configuredCheckout(async () => {
       const policy = getCheckoutPolicy();
       expect(() => computeTotals([line('USD'), line('INR')], policy)).toThrow(/more than one currency/i);
-      // The same two lines in one currency are fine.
-      expect(computeTotals([line('USD'), line('USD')], policy).subtotal).toBe(20_000);
+      // The same two lines in one currency are fine — in the currency the
+      // policy prices in. Two USD lines are now refused as well, because the
+      // delivery charge is denominated in INR and adding it to dollars is
+      // the bug that put "$88.00 + $99.00" on twelve real orders.
+      expect(computeTotals([line('INR'), line('INR')], policy).subtotal).toBe(20_000);
+      expect(() => computeTotals([line('USD'), line('USD')], policy)).toThrow(
+        /priced in USD/i
+      );
     });
   });
 

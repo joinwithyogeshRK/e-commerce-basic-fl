@@ -249,7 +249,10 @@ export async function createProductFixture(
       description: overrides.description === undefined ? 'A full description.' : overrides.description,
       productType: 'apparel',
       brandId: null,
-      currency: 'USD',
+      // INR, like the store. The fixture used to seed USD products into
+      // INR carts, which is the same mismatch that let a flat Rs 99
+      // delivery charge be added to a bag of dollars in production.
+      currency: 'INR',
       seoTitle: null,
       seoDescription: null,
       categoryIds: overrides.categoryIds ?? [],
@@ -260,7 +263,7 @@ export async function createProductFixture(
         title: `Variant ${i}`,
         price: overrides.price ?? '100.00',
         compareAtPrice: overrides.compareAtPrice ?? null,
-        currency: 'USD' as const,
+        currency: 'INR' as const,
         options: { size: ['S', 'M', 'L', 'XL'][i % 4], color: 'Ink' },
         weightGrams: null,
         isActive: true,

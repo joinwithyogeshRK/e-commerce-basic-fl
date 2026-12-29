@@ -38,7 +38,9 @@ async function makeCoupon(over: Partial<CouponRow> = {}) {
       discountValue: over.discountValue ?? 1000, // 10.00% in basis points
       minSpend: over.minSpend ?? null,
       maxDiscount: over.maxDiscount ?? null,
-      currency: over.currency ?? 'USD',
+      // INR, like the store. The deliberate-mismatch test below passes an
+      // explicit currency rather than relying on the default.
+      currency: over.currency ?? 'INR',
       usageLimit: over.usageLimit ?? null,
       usageCount: over.usageCount ?? 0,
       perUserLimit: over.perUserLimit ?? 1,
@@ -95,45 +97,45 @@ describe('which codes are refused, and why the customer is told', () => {
   const userId = '01a27862-0573-7484-9b69-2aad4e514d88';
 
   it('refuses a code that does not exist', async () => {
-    const result = await validateCoupon({ code: 'NOPE', userId, subtotal, currency: 'USD' });
+    const result = await validateCoupon({ code: 'NOPE', userId, subtotal, currency: 'INR' });
     expect(result).toMatchObject({ accepted: false, reason: 'not_found' });
   });
 
   it('refuses a deactivated code', async () => {
     const c = await makeCoupon({ isActive: 0 });
-    const result = await validateCoupon({ code: c.code, userId, subtotal, currency: 'USD' });
+    const result = await validateCoupon({ code: c.code, userId, subtotal, currency: 'INR' });
     expect(result).toMatchObject({ accepted: false, reason: 'inactive' });
   });
 
   it('refuses a code that has not started', async () => {
     const c = await makeCoupon({ startsAt: hoursFromNow(5) });
-    const result = await validateCoupon({ code: c.code, userId, subtotal, currency: 'USD' });
+    const result = await validateCoupon({ code: c.code, userId, subtotal, currency: 'INR' });
     expect(result).toMatchObject({ accepted: false, reason: 'not_started' });
   });
 
   it('refuses an expired code', async () => {
     const c = await makeCoupon({ endsAt: hoursFromNow(-1) });
-    const result = await validateCoupon({ code: c.code, userId, subtotal, currency: 'USD' });
+    const result = await validateCoupon({ code: c.code, userId, subtotal, currency: 'INR' });
     expect(result).toMatchObject({ accepted: false, reason: 'expired' });
   });
 
   it('refuses a fully claimed code', async () => {
     const c = await makeCoupon({ usageLimit: 5, usageCount: 5 });
-    const result = await validateCoupon({ code: c.code, userId, subtotal, currency: 'USD' });
+    const result = await validateCoupon({ code: c.code, userId, subtotal, currency: 'INR' });
     expect(result).toMatchObject({ accepted: false, reason: 'usage_limit_reached' });
   });
 
   it('refuses a bag below the minimum, and says what the minimum is', async () => {
     const c = await makeCoupon({ minSpend: minor(50_000) });
-    const result = await validateCoupon({ code: c.code, userId, subtotal, currency: 'USD' });
+    const result = await validateCoupon({ code: c.code, userId, subtotal, currency: 'INR' });
     // A customer £300 short needs to know that, not "invalid code".
     expect(result).toMatchObject({ accepted: false, reason: 'below_min_spend', minSpend: 50_000 });
   });
 
   it('refuses a code priced in another currency', async () => {
-    const c = await makeCoupon({ currency: 'INR', discountType: 'fixed', discountValue: 50_000 });
-    const result = await validateCoupon({ code: c.code, userId, subtotal, currency: 'USD' });
-    // Taking ₹500 off a dollar order would be inventing an exchange rate.
+    const c = await makeCoupon({ currency: 'USD', discountType: 'fixed', discountValue: 50_000 });
+    const result = await validateCoupon({ code: c.code, userId, subtotal, currency: 'INR' });
+    // Taking $500 off a rupee order would be inventing an exchange rate.
     expect(result).toMatchObject({ accepted: false, reason: 'currency_mismatch' });
   });
 
@@ -143,7 +145,7 @@ describe('which codes are refused, and why the customer is told', () => {
       code: '  winter25 ',
       userId,
       subtotal,
-      currency: 'USD',
+      currency: 'INR',
     });
     expect(result).toMatchObject({ accepted: true, code: 'WinTer25' });
   });
@@ -152,9 +154,9 @@ describe('which codes are refused, and why the customer is told', () => {
     const expired = await makeCoupon({ endsAt: hoursFromNow(-1) });
     const small = await makeCoupon({ minSpend: minor(50_000) });
 
-    const a = await validateCoupon({ code: expired.code, userId, subtotal, currency: 'USD' });
-    const b = await validateCoupon({ code: small.code, userId, subtotal, currency: 'USD' });
-    const c = await validateCoupon({ code: 'NOPE', userId, subtotal, currency: 'USD' });
+    const a = await validateCoupon({ code: expired.code, userId, subtotal, currency: 'INR' });
+    const b = await validateCoupon({ code: small.code, userId, subtotal, currency: 'INR' });
+    const c = await validateCoupon({ code: 'NOPE', userId, subtotal, currency: 'INR' });
 
     const messages = [a, b, c].map((r) => (r.accepted ? '' : r.message));
     expect(new Set(messages).size).toBe(3);
@@ -252,7 +254,7 @@ describe('a code applied to a real order', () => {
           code: c.code,
           userId: f.userId,
           subtotal: minor(10_000),
-          currency: 'USD',
+          currency: 'INR',
         });
         expect(second).toMatchObject({ accepted: false, reason: 'per_user_limit_reached' });
       },

@@ -85,6 +85,20 @@ export type TaxPolicy =
 export type CheckoutPolicy = {
   shipping: ShippingPolicy;
   tax: TaxPolicy;
+  /**
+   * The currency the shipping amount is denominated in.
+   *
+   * `ShippingPolicy.flat.amount` is a bare `Minor`, and `Minor` deliberately
+   * carries no currency — it is an integer count of the smallest unit,
+   * whatever that unit happens to be. That is fine until a flat charge
+   * configured as 9900 (₹99) is added to a bag priced in dollars, which
+   * produces an order reading "$88.00 + $99.00 = $187.00". Twelve orders in
+   * this database look exactly like that.
+   *
+   * So the policy now says which currency its amount is in, and
+   * `computeTotals` refuses a bag that disagrees.
+   */
+  currency: string;
   /** Everything needed to price an order is present. */
   configured: boolean;
   /** Human-readable list of what is still missing. */
@@ -168,6 +182,7 @@ export function getCheckoutPolicy(
     return {
       shipping: { mode: 'unconfigured' },
       tax: { mode: 'unconfigured' },
+      currency: source.STORE_CURRENCY?.trim() || 'INR',
       configured: false,
       missing: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
     };
@@ -191,6 +206,10 @@ export function getCheckoutPolicy(
   return {
     shipping: shipping.policy,
     tax: tax.policy,
+    // India-only storefront; the variable exists so the assertion below has
+    // something to compare against rather than being hardcoded at the point
+    // of use.
+    currency: source.STORE_CURRENCY?.trim() || 'INR',
     configured: missing.length === 0,
     missing,
   };

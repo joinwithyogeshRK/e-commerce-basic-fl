@@ -383,7 +383,26 @@ export function computeTotals(
   bundleDiscount: Minor = zero
 ): OrderTotals {
   requireConfiguredCheckout(policy);
-  assertOneCurrency(lines);
+  const bagCurrency = assertOneCurrency(lines);
+
+  /**
+   * The bag must be in the currency the policy prices in.
+   *
+   * `assertOneCurrency` only checks the lines agree with each other. It does
+   * not check they agree with the shipping charge, because a `Minor` is a
+   * bare integer with no currency attached — so a flat charge configured as
+   * 9900 (₹99) was being added to a bag of dollars and producing
+   * "$88.00 + $99.00 = $187.00". Twelve orders in this database are exactly
+   * that, left over from before the catalogue moved to rupees.
+   *
+   * Refusing is the only safe answer: there is no exchange rate here, and
+   * inventing one to convert the charge would be inventing a price.
+   */
+  if (bagCurrency !== null && bagCurrency !== policy.currency) {
+    throw AppError.validation(
+      `This bag is priced in ${bagCurrency}, but the store checks out in ${policy.currency}. Remove the items and add them again.`
+    );
+  }
 
   const subtotal = lines.length > 0 ? add(...lines.map((l) => l.lineSubtotal)) : zero;
 

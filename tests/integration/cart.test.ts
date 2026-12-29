@@ -626,7 +626,7 @@ describe('generic variant options in the cart', () => {
         compareAtPrice: null,
         // Matches the fixture product's currency; this test is about
         // option display, not money.
-        currency: 'USD',
+        currency: 'INR',
         options: { strap: 'Leather' },
         weightGrams: null,
         isActive: true,
@@ -656,7 +656,7 @@ describe('generic variant options in the cart', () => {
         compareAtPrice: null,
         // Matches the fixture product's currency; this test is about
         // option display, not money.
-        currency: 'USD',
+        currency: 'INR',
         options: { color: 'Sand', colorHex: '#e4d3b8' },
         weightGrams: null,
         isActive: true,
