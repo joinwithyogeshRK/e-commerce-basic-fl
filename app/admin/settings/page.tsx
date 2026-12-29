@@ -12,8 +12,6 @@ import { eq } from 'drizzle-orm';
 import { storeSettings } from '@/modules/platform/schema';
 import { BUNDLE_OFFER_KEY, bundleOfferSchema } from '@/modules/platform/bundle-offer';
 import { readRazorpayConfig } from '@/modules/payments/razorpay';
-import { readShiprocketConfig } from '@/modules/shipping/shiprocket';
-import { PARCEL_DEFAULTS } from '@/modules/shipping/shipping-service';
 import { toNumericString } from '@/core/money';
 import SettingsView, { type SettingGroup } from '@/components/admin/SettingsView';
 
@@ -46,7 +44,6 @@ export default async function AdminSettingsPage() {
 
   const storedBundle = bundleRow[0] ? bundleOfferSchema.safeParse(bundleRow[0].value) : null;
   const razorpay = readRazorpayConfig();
-  const shiprocket = readShiprocketConfig();
   const env = process.env;
 
   const shippingValue =
@@ -145,50 +142,22 @@ export default async function AdminSettingsPage() {
     {
       title: 'Delivery',
       blurb:
-        'Shiprocket books the parcel and reports every courier scan. With CHECKOUT_SHIPPING_MODE=courier the delivery charge is whatever a courier quotes for that parcel to that PIN code — never a figure this application chose.',
+        'Shipments are booked by hand in the Shiprocket dashboard and the airway bill is entered back on the order. No courier API is connected, and nothing here quotes a rate — the delivery charge is the flat amount set above.',
       rows: [
         {
-          label: 'Provider',
-          value: shiprocket.configured ? 'Shiprocket' : 'None',
-          state: shiprocket.configured ? 'ok' : 'missing',
+          label: 'Fulfilment',
+          value: 'Manual (Shiprocket dashboard)',
+          state: 'neutral' as const,
+          note: 'Open a paid order, copy the shipment details, create it in Shiprocket, then enter the AWB and courier back on the order.',
         },
         {
-          label: 'API user',
-          value: shiprocket.configured ? 'Set' : 'Missing',
-          state: shiprocket.configured ? 'ok' : 'missing',
-          variable: 'SHIPROCKET_EMAIL · SHIPROCKET_PASSWORD',
-          note: 'Shiprocket has no API keys — the credentials are an account login. Use a dedicated API user so it can be revoked on its own.',
-        },
-        {
-          label: 'Pickup location',
-          value: env.SHIPROCKET_PICKUP_LOCATION ?? 'Not set',
-          state: env.SHIPROCKET_PICKUP_LOCATION ? 'ok' : 'missing',
-          variable: 'SHIPROCKET_PICKUP_LOCATION',
-          note: 'The nickname configured in the Shiprocket dashboard, not an address. A mismatch is rejected at booking.',
-        },
-        {
-          label: 'Pickup PIN code',
-          value: env.SHIPROCKET_PICKUP_POSTCODE ?? 'Not set',
-          state: env.SHIPROCKET_PICKUP_POSTCODE ? 'ok' : 'missing',
-          variable: 'SHIPROCKET_PICKUP_POSTCODE',
-        },
-        {
-          label: 'Webhook secret',
-          value: shiprocket.configured ? 'Set' : 'Missing',
-          state: shiprocket.configured ? 'ok' : 'missing',
-          variable: 'SHIPROCKET_WEBHOOK_TOKEN',
-          note: 'Point Shiprocket at /api/v1/webhooks/shiprocket and give it this value as x-api-key.',
-        },
-        {
-          label: 'Assumed parcel',
-          value: `${PARCEL_DEFAULTS.perItemKg}kg per item`,
-          state: 'neutral',
-          note: `${PARCEL_DEFAULTS.lengthCm} × ${PARCEL_DEFAULTS.breadthCm} × ${PARCEL_DEFAULTS.heightCm}cm base. A placeholder — real weights belong on each variant, and the courier bills on the greater of actual and volumetric weight.`,
+          label: 'Parcel weight and size',
+          value: 'Entered per order',
+          state: 'neutral' as const,
+          note: 'Not assumed. Shiprocket bills on the greater of actual and volumetric weight, so a guessed figure is a wrong invoice — the order screen asks for the real one.',
         },
       ],
-      missing: shiprocket.configured
-        ? []
-        : shiprocket.missing.map((m) => `${m} is not set — orders cannot be sent to a courier.`),
+      missing: [],
     },
     {
       title: 'Sign-in',

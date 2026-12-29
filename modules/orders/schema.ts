@@ -27,6 +27,43 @@ export const orderStatusEnum = pgEnum('order_status', [
   'returned',
 ]);
 
+/**
+ * Fulfilment — where a paid order is on its way to the customer.
+ *
+ * ── Why this is separate from payment status ───────────────────────────────
+ * They answer different questions and move independently. An order can be
+ * paid and unshipped for a week; it can be delivered and then refunded. The
+ * previous model conflated the two inside `order_status`, which is how
+ * "confirmed" came to mean both "the money arrived" and "we have not packed
+ * it yet".
+ *
+ * `payment_status` stays exactly as it is — the webhook owns it, and nothing
+ * here writes to it.
+ *
+ * ── Why fulfilment starts at `paid` ────────────────────────────────────────
+ * Because that is the event that admits an order to this pipeline. An unpaid
+ * order has no fulfilment status at all — the column is null — which is the
+ * database enforcing the rule rather than a service remembering to.
+ */
+export const fulfillmentStatusEnum = pgEnum('fulfillment_status', [
+  /** Money cleared. Nobody has picked it yet. */
+  'paid',
+  /** Being picked and packed. */
+  'processing',
+  /** Packed and waiting for the courier to be booked. */
+  'ready_to_ship',
+  /** Handed to the courier; an AWB exists. */
+  'shipped',
+  'in_transit',
+  'out_for_delivery',
+  'delivered',
+  'cancelled',
+  /** Return to origin — the courier could not deliver and is bringing it back. */
+  'rto',
+  /** Came back to us after delivery. */
+  'returned',
+]);
+
 export const paymentStatusEnum = pgEnum('payment_status', [
   'unpaid',
   'authorized',
@@ -62,6 +99,14 @@ export const orders = pgTable(
     email: varchar('email', { length: 320 }),
     phone: varchar('phone', { length: 32 }),
     status: orderStatusEnum('status').notNull().default('pending'),
+    /**
+     * Where the parcel is, as distinct from where the money is.
+     *
+     * Null until the payment webhook admits the order to the fulfilment
+     * pipeline. That null IS the rule "an unpaid order never enters
+     * shipping" — it is not a service remembering to check.
+     */
+    fulfillmentStatus: fulfillmentStatusEnum('fulfillment_status'),
     paymentStatus: paymentStatusEnum('payment_status').notNull().default('unpaid'),
     currency: varchar('currency', { length: 3 }).notNull().default('INR'),
 

@@ -34,6 +34,7 @@ export default async function AdminOrdersPage({
         orderNumber: o.orderNumber,
         status: o.status,
         paymentStatus: o.paymentStatus,
+        fulfillmentStatus: o.fulfillmentStatus,
         currency: o.currency,
         grandTotal: toNumericString(o.grandTotal),
         itemCount: o.itemCount,

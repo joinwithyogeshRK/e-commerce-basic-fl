@@ -10,6 +10,7 @@ export type AdminOrderRow = {
   orderNumber: string;
   status: string;
   paymentStatus: string;
+  fulfillmentStatus: string | null;
   currency: string;
   grandTotal: string;
   itemCount: number;
@@ -22,6 +23,20 @@ const ORDER_STATUSES = ['', 'pending', 'confirmed', 'processing', 'shipped', 'de
 const PAYMENT_STATUSES = ['', 'unpaid', 'authorized', 'paid', 'refunded', 'failed'];
 
 /** Order administration. Read for support; writes need `ORDER_WRITE_ANY`. */
+/** Customer-facing names for the fulfilment enum. */
+const FULFILMENT_LABEL: Record<string, string> = {
+  paid: 'Paid',
+  processing: 'Processing',
+  ready_to_ship: 'Ready to ship',
+  shipped: 'Shipped',
+  in_transit: 'In transit',
+  out_for_delivery: 'Out for delivery',
+  delivered: 'Delivered',
+  cancelled: 'Cancelled',
+  rto: 'RTO',
+  returned: 'Returned',
+};
+
 export default function AdminOrdersView({
   orders,
   pagination,
@@ -110,6 +125,7 @@ export default function AdminOrdersView({
               <th className="px-4 py-3 font-medium">Customer</th>
               <th className="px-4 py-3 font-medium">Status</th>
               <th className="px-4 py-3 font-medium">Payment</th>
+              <th className="px-4 py-3 font-medium">Fulfilment</th>
               <th className="px-4 py-3 text-right font-medium">Items</th>
               <th className="px-4 py-3 text-right font-medium">Total</th>
             </tr>
@@ -117,7 +133,7 @@ export default function AdminOrdersView({
           <tbody>
             {orders.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-16 text-center text-ink-muted">
+                <td colSpan={8} className="px-4 py-16 text-center text-ink-muted">
                   No orders match those filters.
                 </td>
               </tr>
@@ -154,6 +170,28 @@ export default function AdminOrdersView({
                   >
                     {o.paymentStatus}
                   </span>
+                </td>
+                {/* Separate column, deliberately. Payment and fulfilment
+                    answer different questions and move independently — an
+                    order can be paid and unpacked for a week. */}
+                <td className="px-4 py-3">
+                  {o.fulfillmentStatus ? (
+                    <span
+                      className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                        o.fulfillmentStatus === 'delivered'
+                          ? 'bg-forest/10 text-forest'
+                          : o.fulfillmentStatus === 'cancelled' ||
+                              o.fulfillmentStatus === 'rto' ||
+                              o.fulfillmentStatus === 'returned'
+                            ? 'bg-sale/10 text-sale'
+                            : 'bg-ink/[0.06] text-ink'
+                      }`}
+                    >
+                      {FULFILMENT_LABEL[o.fulfillmentStatus] ?? o.fulfillmentStatus}
+                    </span>
+                  ) : (
+                    <span className="text-[12px] text-ink-muted">Not in shipping</span>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums">{o.itemCount}</td>
                 <td className="px-4 py-3 text-right tabular-nums">

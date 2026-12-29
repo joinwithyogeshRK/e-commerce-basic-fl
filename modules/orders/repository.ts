@@ -33,6 +33,7 @@ export type OrderSummary = {
   orderNumber: string;
   status: string;
   paymentStatus: string;
+  fulfillmentStatus: string | null;
   currency: string;
   grandTotal: Minor;
   itemCount: number;
@@ -46,6 +47,8 @@ const summaryColumns = {
   orderNumber: orders.orderNumber,
   status: orders.status,
   paymentStatus: orders.paymentStatus,
+  /** Where the parcel is, which is not where the money is. */
+  fulfillmentStatus: orders.fulfillmentStatus,
   currency: orders.currency,
   grandTotal: orders.grandTotal,
   placedAt: orders.placedAt,
@@ -388,6 +391,7 @@ export function serializeOrderSummary(order: OrderSummary) {
     orderNumber: order.orderNumber,
     status: order.status,
     paymentStatus: order.paymentStatus,
+    fulfillmentStatus: order.fulfillmentStatus,
     currency: order.currency,
     grandTotal: toNumericString(order.grandTotal),
     itemCount: order.itemCount,

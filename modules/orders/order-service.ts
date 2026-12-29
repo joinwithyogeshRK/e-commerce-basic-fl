@@ -24,6 +24,7 @@ import {
 import type { Tx } from '@/core/db/client';
 import { resolveCheckoutPolicy } from '@/modules/platform/store-settings';
 import { bundleDiscountFor, readBundleOffer } from '@/modules/platform/bundle-offer';
+import { beginFulfillment } from '@/modules/fulfillment/fulfillment-service';
 
 /**
  * Order placement.
@@ -412,6 +413,17 @@ export async function confirmOrderPayment(orderId: string, actorUserId?: string)
         note: 'Payment captured; stock committed.',
         actorUserId: actorUserId ?? null,
       });
+
+      /**
+       * Admit it to fulfilment, in the same transaction.
+       *
+       * This is the only door into the shipping workflow, and it is on the
+       * far side of a verified payment. Inside the transaction so an order
+       * cannot end up paid but invisible to the people who have to pack it;
+       * idempotent inside `beginFulfillment` so a repeated webhook — which
+       * Razorpay sends freely — produces no second event.
+       */
+      await beginFulfillment(orderId, tx);
     },
     { name: 'orders.confirm' }
   );
