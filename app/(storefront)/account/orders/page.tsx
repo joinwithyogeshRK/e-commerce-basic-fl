@@ -28,14 +28,23 @@ export default async function OrdersPage({
 
   if (result.items.length === 0) {
     return (
-      <div className="shell py-10">
-        <h1 className="font-display text-[clamp(1.9rem,4vw,2.8rem)] font-semibold tracking-tight">
+      <div className="shell py-9 lg:py-12">
+        <p className="eyebrow">Account</p>
+        <h1 className="mt-2.5 font-display text-[clamp(2rem,4.5vw,3rem)] font-bold uppercase leading-none tracking-tight text-ink-bright">
           Your orders
         </h1>
-        <div className="card mt-8 flex flex-col items-center gap-3 px-6 py-24 text-center">
-          <Package size={22} className="text-ink-muted" />
-          <p className="font-display text-[22px]">No orders yet</p>
-          <Link href="/shop" className="btn-primary mt-3">Start shopping</Link>
+        <div className="panel mt-8 flex flex-col items-center gap-4 px-6 py-24 text-center">
+          <Package size={24} className="text-ink-faint" aria-hidden />
+          <p className="font-display text-[24px] font-bold uppercase tracking-tight text-ink-bright">
+            No orders yet
+          </p>
+          <p className="max-w-xs font-sans text-[13.5px] text-ink-dim">
+            Anything you buy will show up here, with its progress and a copy of
+            the invoice.
+          </p>
+          <Link href="/shop" className="btn-primary mt-2">
+            Start shopping
+          </Link>
         </div>
       </div>
     );

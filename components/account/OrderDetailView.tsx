@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertTriangle, ChevronLeft } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ShieldCheck } from 'lucide-react';
 import { money } from '@/lib/format';
 import PayNowButton from '@/components/payments/PayNowButton';
-import { statusTone } from './OrderHistoryView';
+import OrderProgress from './OrderProgress';
+import { STATUS_LABEL, statusTone } from './OrderHistoryView';
 
 /**
  * One order, rendered entirely from its own snapshots.
@@ -73,21 +74,24 @@ export default function OrderDetailView({
   }, [autoOpen, order.orderNumber, router, search]);
 
   return (
-    <div className="shell py-10">
+    <div className="shell py-9 lg:py-12">
       <Link
         href="/account/orders"
-        className="inline-flex items-center gap-1.5 text-[13px] text-ink-muted hover:text-ink"
+        className="inline-flex items-center gap-1.5 font-sans text-[13px] text-ink-dim transition-colors hover:text-ink-bright"
       >
         <ChevronLeft size={15} /> Your orders
       </Link>
 
-      <header className="mt-4 flex flex-wrap items-end justify-between gap-4 border-b border-line pb-6">
+      <header className="mt-5 flex flex-wrap items-start justify-between gap-5 border-b border-line pb-7">
         <div>
           <p className="eyebrow">Order</p>
-          <h1 className="mt-2 font-mono text-[clamp(1.4rem,3vw,1.9rem)] font-semibold tracking-tight">
+          {/* The number is the thing a customer quotes down a phone line, so
+              it is set in the tabular display face rather than the body one
+              — digits that line up and cannot be misread for each other. */}
+          <h1 className="mt-2.5 font-display text-[clamp(1.8rem,4vw,2.6rem)] font-bold uppercase leading-none tracking-tight text-ink-bright">
             {order.orderNumber}
           </h1>
-          <p className="mt-2 text-[13px] text-ink-muted">
+          <p className="mt-3 font-sans text-[13.5px] text-ink-dim">
             Placed{' '}
             {order.placedAt
               ? new Date(order.placedAt).toLocaleString('en-IN', {
@@ -97,17 +101,27 @@ export default function OrderDetailView({
               : '—'}
           </p>
         </div>
-        <span className={`rounded-full px-3 py-1.5 text-[12px] font-medium ${statusTone(order.status)}`}>
-          {order.status}
+        <span
+          className={`rounded-pill px-3.5 py-1.5 font-display text-[12px] font-bold uppercase tracking-label ${statusTone(order.status)}`}
+        >
+          {STATUS_LABEL[order.status] ?? order.status}
         </span>
       </header>
 
+      {/* Where it has got to. Above the payment prompt, because a customer
+          opening this page wants that answer before anything else. */}
+      <div className="mt-7">
+        <OrderProgress status={order.status} history={order.history} />
+      </div>
+
       {awaitingPayment && (
-        <div className="mt-6 flex items-start gap-2.5 rounded-xl border border-clay/40 bg-clay/5 px-4 py-3.5">
-          <AlertTriangle size={15} className="mt-0.5 shrink-0 text-clay" />
-          <div className="text-[13px]">
-            <p className="font-medium text-ink">Payment has not been completed.</p>
-            <p className="mt-1 text-ink-muted">
+        <div className="mt-6 flex items-start gap-3 rounded-panel border border-amber/35 bg-amber/[0.06] px-5 py-4">
+          <AlertTriangle size={17} className="mt-0.5 shrink-0 text-amber" />
+          <div>
+            <p className="font-display text-[15px] font-bold uppercase tracking-tight text-ink-bright">
+              Payment has not been completed
+            </p>
+            <p className="mt-1.5 font-sans text-[13.5px] leading-relaxed text-ink-dim">
               Stock is held for this order
               {order.reservationExpiresAt && (
                 <>
@@ -127,7 +141,7 @@ export default function OrderDetailView({
       )}
 
       {canPay && (
-        <div className="mt-5 max-w-md">
+        <div className="mt-5 max-w-sm">
           <PayNowButton
             orderNumber={order.orderNumber}
             amountMinor={order.grandTotalMinor}
@@ -141,68 +155,95 @@ export default function OrderDetailView({
         </div>
       )}
 
-      <div className="mt-8 flex flex-col gap-10 lg:flex-row">
+      <div className="mt-10 flex flex-col gap-10 lg:flex-row lg:gap-12">
         <div className="min-w-0 flex-1">
-          <h2 className="text-[15px] font-medium">Items</h2>
-          <ul className="mt-4 divide-y divide-line border-y border-line">
+          <h2 className="font-display text-[19px] font-bold uppercase tracking-tight text-ink-bright">
+            {order.items.length} item{order.items.length === 1 ? '' : 's'}
+          </h2>
+          <ul className="mt-5 divide-y divide-line-soft border-y border-line">
             {order.items.map((item) => (
-              <li key={item.sku} className="flex gap-4 py-5">
-                <div className="relative h-[92px] w-[74px] shrink-0 overflow-hidden rounded-xl border border-line bg-surface">
+              <li key={item.sku} className="flex gap-5 py-6">
+                {/* The photograph fills its frame rather than sitting inside
+                    padding — a garment shot letterboxed in a bordered box is
+                    what made this list read as a spreadsheet. */}
+                <div className="relative h-[104px] w-[80px] shrink-0 overflow-hidden rounded-card bg-surface-2">
                   {item.imageUrl && (
                     <Image
                       src={item.imageUrl}
                       alt={item.productTitle}
                       fill
-                      sizes="74px"
-                      className="object-contain p-1.5"
+                      sizes="80px"
+                      className="object-cover"
                     />
                   )}
                 </div>
 
                 <div className="min-w-0 flex-1">
-                  <p className="text-[14px] font-medium">{item.productTitle}</p>
+                  <p className="font-display text-[15.5px] font-bold uppercase tracking-tight text-ink-bright">
+                    {item.productTitle}
+                  </p>
                   {Object.keys(item.options).length > 0 && (
-                    <p className="mt-1 text-[12.5px] text-ink-muted">
+                    <p className="mt-1.5 font-sans text-[13px] text-ink-dim">
                       {Object.entries(item.options)
                         .map(([k, v]) => `${k}: ${v}`)
                         .join(' · ')}
                     </p>
                   )}
-                  <p className="mt-1 font-mono text-[11.5px] text-ink-muted">{item.sku}</p>
-                  <p className="mt-2 text-[12.5px] text-ink-muted">
+                  <p className="mt-2.5 font-sans text-[12.5px] text-ink-faint">
                     {item.quantity} × {price(item.unitPrice)}
+                  </p>
+                  <p className="mt-1 font-sans text-[11px] uppercase tracking-label text-ink-faint">
+                    {item.sku}
                   </p>
                 </div>
 
-                <p className="text-[14px] font-medium tabular-nums">{price(item.lineTotal)}</p>
+                <p className="font-display text-[16px] font-bold tabular-nums text-ink-bright">
+                  {price(item.lineTotal)}
+                </p>
               </li>
             ))}
           </ul>
 
-          <h2 className="mt-10 text-[15px] font-medium">History</h2>
-          <ol className="mt-4 space-y-3">
+          {/* The full log, under the tracker rather than instead of it. The
+              tracker answers "where is it"; this answers "what happened and
+              when", which is the question you ask when something is wrong. */}
+          <h2 className="mt-12 font-display text-[19px] font-bold uppercase tracking-tight text-ink-bright">
+            Activity
+          </h2>
+          <ol className="mt-5 border-l border-line-bright pl-5">
             {order.history.map((h, i) => (
-              <li key={i} className="flex gap-3 text-[13px]">
-                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-ink-muted" />
-                <div>
-                  <p className="capitalize">{h.toStatus.replace(/_/g, ' ')}</p>
-                  {h.note && <p className="text-[12.5px] text-ink-muted">{h.note}</p>}
-                  <p className="text-[11.5px] text-ink-muted">
-                    {new Date(h.at).toLocaleString('en-IN', {
-                      day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
-                    })}
-                  </p>
-                </div>
+              <li key={i} className="relative pb-6 last:pb-0">
+                <span
+                  aria-hidden
+                  className={`absolute -left-[25px] top-[5px] h-2.5 w-2.5 rounded-full ring-4 ring-base ${
+                    i === 0 ? 'bg-amber' : 'bg-line-bright'
+                  }`}
+                />
+                <p className="font-display text-[14px] font-bold uppercase tracking-[0.04em] text-ink-bright">
+                  {STATUS_LABEL[h.toStatus] ?? h.toStatus.replace(/_/g, ' ')}
+                </p>
+                {h.note && (
+                  <p className="mt-1 font-sans text-[13px] leading-relaxed text-ink-dim">{h.note}</p>
+                )}
+                <p className="mt-1 font-sans text-[11.5px] text-ink-faint">
+                  {new Date(h.at).toLocaleString('en-IN', {
+                    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+                  })}
+                </p>
               </li>
             ))}
           </ol>
         </div>
 
-        <aside className="w-full shrink-0 lg:w-[320px]">
-          <div className="rounded-2xl border border-line bg-surface p-6">
-            <h2 className="text-[15px] font-medium">Delivery address</h2>
-            <address className="mt-3 space-y-0.5 text-[13px] not-italic leading-relaxed text-ink-muted">
-              <p className="text-ink">{address.fullName}</p>
+        <aside className="w-full shrink-0 lg:w-[340px]">
+          <div className="panel p-6">
+            <h2 className="font-display text-[15px] font-bold uppercase tracking-label text-ink-dim">
+              Delivery address
+            </h2>
+            <address className="mt-3.5 space-y-0.5 font-sans text-[13.5px] not-italic leading-relaxed text-ink-dim">
+              <p className="font-display text-[15px] font-bold uppercase tracking-tight text-ink-bright">
+                {address.fullName}
+              </p>
               <p>{address.line1}</p>
               {address.line2 && <p>{address.line2}</p>}
               {address.landmark && <p>{address.landmark}</p>}
@@ -213,32 +254,61 @@ export default function OrderDetailView({
             </address>
           </div>
 
-          <div className="mt-4 rounded-2xl border border-line bg-surface p-6">
-            <h2 className="text-[15px] font-medium">Summary</h2>
-            <dl className="mt-4 space-y-2.5 text-[13.5px]">
+          <div className="panel mt-4 p-6">
+            <h2 className="font-display text-[15px] font-bold uppercase tracking-label text-ink-dim">
+              Summary
+            </h2>
+            <dl className="mt-4 space-y-3 font-sans text-[13.5px]">
               <div className="flex justify-between">
-                <dt className="text-ink-muted">Subtotal</dt>
-                <dd className="tabular-nums">{price(order.totals.subtotal)}</dd>
+                <dt className="text-ink-dim">Subtotal</dt>
+                <dd className="tabular-nums text-ink">{price(order.totals.subtotal)}</dd>
               </div>
+
+              {/* The saving. This row did not exist, so an order that earned
+                  a bundle discount showed a subtotal and a smaller total
+                  with nothing between them to explain the gap — which reads
+                  as an arithmetic error rather than as a discount. */}
+              {Number(order.totals.discount) > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-amber">You saved</dt>
+                  <dd className="tabular-nums text-amber">
+                    −{price(order.totals.discount)}
+                  </dd>
+                </div>
+              )}
+
               {Number(order.totals.shipping) > 0 && (
                 <div className="flex justify-between">
-                  <dt className="text-ink-muted">Delivery</dt>
-                  <dd className="tabular-nums">{price(order.totals.shipping)}</dd>
+                  <dt className="text-ink-dim">Delivery</dt>
+                  <dd className="tabular-nums text-ink">{price(order.totals.shipping)}</dd>
                 </div>
               )}
               {Number(order.totals.tax) > 0 && (
                 <div className="flex justify-between">
-                  <dt className="text-ink-muted">Tax</dt>
-                  <dd className="tabular-nums">{price(order.totals.tax)}</dd>
+                  <dt className="text-ink-dim">Tax</dt>
+                  <dd className="tabular-nums text-ink">{price(order.totals.tax)}</dd>
                 </div>
               )}
-              <div className="flex justify-between border-t border-line pt-3 text-[15px] font-medium">
-                <dt>Total</dt>
-                <dd className="tabular-nums">{price(order.totals.grandTotal)}</dd>
+              <div className="flex items-baseline justify-between border-t border-line pt-4">
+                <dt className="font-display text-[16px] font-bold uppercase tracking-tight text-ink-bright">
+                  Total
+                </dt>
+                <dd className="font-display text-[22px] font-bold tabular-nums text-ink-bright">
+                  {price(order.totals.grandTotal)}
+                </dd>
               </div>
             </dl>
-            <p className="mt-4 text-[12px] text-ink-muted">
-              Payment status: <span className="text-ink">{order.paymentStatus}</span>
+
+            <p className="mt-5 flex items-center gap-2 border-t border-line-soft pt-4 font-sans text-[12.5px] text-ink-dim">
+              <ShieldCheck size={14} className="shrink-0 text-ink-faint" aria-hidden />
+              Payment{' '}
+              <span
+                className={
+                  order.paymentStatus === 'paid' ? 'text-ink-bright' : 'text-amber'
+                }
+              >
+                {order.paymentStatus}
+              </span>
             </p>
           </div>
         </aside>

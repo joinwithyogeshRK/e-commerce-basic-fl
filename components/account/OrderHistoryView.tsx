@@ -25,7 +25,10 @@ export type OrderSummary = {
   createdAt: string;
 };
 
-const STATUS_LABEL: Record<string, string> = {
+/** Customer-facing names for the database's status enum. Shared with the
+ *  detail page so one order never reads "Dispatched" in the list and
+ *  "shipped" on its own page. */
+export const STATUS_LABEL: Record<string, string> = {
   pending: 'Awaiting payment',
   confirmed: 'Confirmed',
   processing: 'Preparing',
@@ -36,11 +39,22 @@ const STATUS_LABEL: Record<string, string> = {
   returned: 'Returned',
 };
 
+/**
+ * The chip's colour.
+ *
+ * On-system rather than semantic-green: this palette has no green, and the
+ * compatibility aliases these screens were written against map `forest` to
+ * grey and `clay` to amber — so the old code was asking for a green chip and
+ * silently getting a grey one. Delivered is white because white is this
+ * system's "finished"; anything still owed from the customer is amber;
+ * anything that stopped is dim.
+ */
 export function statusTone(status: string): string {
-  if (status === 'cancelled' || status === 'returned') return 'bg-ink/10 text-ink-muted';
-  if (status === 'delivered') return 'bg-forest/10 text-forest';
-  if (status === 'pending') return 'bg-clay/15 text-clay';
-  return 'bg-ink/[0.06] text-ink';
+  if (status === 'cancelled' || status === 'returned')
+    return 'bg-surface-3 text-ink-faint';
+  if (status === 'delivered') return 'bg-white text-black';
+  if (status === 'pending') return 'bg-amber/15 text-amber';
+  return 'bg-surface-3 text-ink-bright';
 }
 
 export default function OrderHistoryView({
@@ -60,13 +74,13 @@ export default function OrderHistoryView({
   };
 
   return (
-    <div className="shell py-10">
-      <header className="border-b border-line pb-6">
+    <div className="shell py-9 lg:py-12">
+      <header className="border-b border-line pb-7">
         <p className="eyebrow">Account</p>
-        <h1 className="mt-2 font-display text-[clamp(1.9rem,4vw,2.8rem)] font-semibold tracking-tight">
+        <h1 className="mt-2.5 font-display text-[clamp(2rem,4.5vw,3rem)] font-bold uppercase leading-none tracking-tight text-ink-bright">
           Your orders
         </h1>
-        <p className="mt-2 text-[13px] text-ink-muted">
+        <p className="mt-3 font-sans text-[13.5px] text-ink-dim">
           {pagination.total} order{pagination.total === 1 ? '' : 's'}
         </p>
       </header>
@@ -76,44 +90,69 @@ export default function OrderHistoryView({
           <li key={order.orderNumber}>
             <Link
               href={`/account/orders/${order.orderNumber}`}
-              className="flex items-center gap-4 rounded-2xl border border-line bg-surface px-5 py-4 transition-colors hover:border-ink"
+              className="group flex items-center gap-5 rounded-panel border border-line bg-surface px-5 py-5 transition-colors duration-300 ease-silk hover:border-line-bright hover:bg-surface-2 lg:px-6"
             >
+              {/* A quiet rail in the status colour. It gives the row a left
+                  edge to scan down, which a list of near-identical cards
+                  otherwise has none of. */}
+              <span
+                aria-hidden
+                className={`h-[46px] w-[3px] shrink-0 rounded-pill ${
+                  order.status === 'delivered'
+                    ? 'bg-white'
+                    : order.status === 'cancelled' || order.status === 'returned'
+                      ? 'bg-line-bright'
+                      : order.status === 'pending'
+                        ? 'bg-amber'
+                        : 'bg-ink-dim'
+                }`}
+              />
+
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="font-mono text-[13px] font-medium">{order.orderNumber}</span>
+                  <span className="font-display text-[15px] font-bold uppercase tracking-tight text-ink-bright">
+                    {order.orderNumber}
+                  </span>
                   <span
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${statusTone(order.status)}`}
+                    className={`rounded-pill px-2.5 py-1 font-display text-[11px] font-bold uppercase tracking-label ${statusTone(order.status)}`}
                   >
                     {STATUS_LABEL[order.status] ?? order.status}
                   </span>
-                  {order.paymentStatus === 'unpaid' && order.status === 'pending' && (
-                    <span className="inline-flex items-center gap-1 text-[11.5px] text-clay">
-                      <Clock size={11} /> Payment not completed
-                    </span>
-                  )}
                 </div>
-                <p className="mt-1.5 text-[12.5px] text-ink-muted">
+
+                <p className="mt-2 font-sans text-[13px] text-ink-dim">
                   {new Date(order.placedAt ?? order.createdAt).toLocaleDateString('en-IN', {
                     day: 'numeric', month: 'long', year: 'numeric',
                   })}
                   {' · '}
                   {order.itemCount} item{order.itemCount === 1 ? '' : 's'}
                 </p>
+
+                {/* Said once, on its own line, instead of a third chip in a
+                    row that already carries two. The chip above says the
+                    status; this says what the customer has to do about it. */}
+                {order.paymentStatus === 'unpaid' && order.status === 'pending' && (
+                  <p className="mt-2 inline-flex items-center gap-1.5 font-sans text-[12px] text-amber">
+                    <Clock size={12} aria-hidden /> Payment not completed
+                  </p>
+                )}
               </div>
 
-              <div className="text-right">
-                <p className="text-[14.5px] font-medium tabular-nums">
-                  {money(Number(order.grandTotal), order.currency)}
-                </p>
-              </div>
-              <ChevronRight size={16} className="shrink-0 text-ink-muted" />
+              <p className="font-display text-[17px] font-bold tabular-nums text-ink-bright">
+                {money(Number(order.grandTotal), order.currency)}
+              </p>
+              <ChevronRight
+                size={17}
+                aria-hidden
+                className="shrink-0 text-ink-faint transition-transform duration-300 ease-silk group-hover:translate-x-0.5 group-hover:text-ink-bright"
+              />
             </Link>
           </li>
         ))}
       </ul>
 
       {pagination.pages > 1 && (
-        <div className="mt-6 flex items-center justify-between text-[13px] text-ink-muted">
+        <div className="mt-8 flex items-center justify-between font-sans text-[13px] text-ink-dim">
           <span>Page {pagination.page} of {pagination.pages}</span>
           <div className="flex gap-2">
             <button
