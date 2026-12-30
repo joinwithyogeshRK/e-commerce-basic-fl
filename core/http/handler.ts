@@ -95,19 +95,27 @@ export function route<TBody = undefined, TQuery = undefined, TParams = undefined
           // request scope, which makes a route handler impossible to invoke
           // from a test — and an authorisation path that cannot be tested is
           // the last place to accept that trade.
-          principal = await resolveSession(req.cookies.get(SESSION_COOKIE)?.value);
-
           /**
-           * Then Clerk, if the cookie produced nobody.
+           * Clerk first, then the cookie — the SAME order the page guard
+           * uses, and that identical order is the whole point.
            *
-           * Cookie first here, the opposite of the page guard, and for the
-           * reason the comment above gives: the cookie is readable straight
-           * off the request, so a route stays invokable from a test. Clerk's
-           * `auth()` needs Next's request scope, so reaching for it first
-           * would make every authenticated route untestable — which is the
-           * last place to accept that trade.
+           * ── What happens when the two disagree ─────────────────────────
+           * They did. This path tried the cookie first and the page guard
+           * tried Clerk first, so one person holding both resolved as two
+           * different users depending on which code ran: the checkout API
+           * placed an order under their phone-OTP account, and the order
+           * page then looked for it under their Clerk account and returned
+           * 404. An order that exists and cannot be seen by the person who
+           * paid for it.
+           *
+           * `getClerkPrincipal` is safe to call here: it catches everything,
+           * including `auth()` throwing outside Next's request scope, so a
+           * route invoked from a test simply falls through to the cookie.
            */
-          if (!principal) principal = await getClerkPrincipal();
+          principal = await getClerkPrincipal();
+          if (!principal) {
+            principal = await resolveSession(req.cookies.get(SESSION_COOKIE)?.value);
+          }
 
           if (options.auth === 'required' && !principal) throw AppError.unauthenticated();
         }

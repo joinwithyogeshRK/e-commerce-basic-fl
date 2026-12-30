@@ -1,5 +1,6 @@
 import { unstable_cache } from 'next/cache';
 import { CartProvider } from '@/components/cart/CartProvider';
+import SignInGate from '@/components/auth/SignInGate';
 import PromoBar from '@/components/chrome/PromoBar';
 import { announceableCoupons } from '@/modules/promotions/coupon-service';
 import Header, { type NavItem } from '@/components/chrome/Header';
@@ -85,7 +86,8 @@ export default async function StorefrontLayout({ children }: { children: React.R
   const [promo] = await cachedPromo().catch(() => []);
 
   return (
-    <CartProvider>
+    <SignInGate enabled={isClerkConfigured()}>
+      <CartProvider>
       {promo && (
         <PromoBar
           code={promo.code}
@@ -101,5 +103,6 @@ export default async function StorefrontLayout({ children }: { children: React.R
       <CartDrawer />
       <StickyCartBar />
     </CartProvider>
+      </SignInGate>
   );
 }

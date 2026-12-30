@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { ApiError, api, operationKey } from '@/lib/api';
 import { useToast } from '@/lib/toast';
+import { useSignInGate } from '@/components/auth/SignInGate';
 import { applyCartLoad, type CartLoadState, type CartLoadStatus } from './cart-state';
 
 /**
@@ -87,6 +88,20 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
+  /**
+   * The sign-in gate.
+   *
+   * Adding to a bag is the moment the shop needs to know who it is talking
+   * to: the order it becomes needs a name, an address and a phone number
+   * for the courier. Rather than collect all of that at the very end from
+   * someone who may be anonymous, the bag itself requires an account.
+   *
+   * Reading and removing are deliberately NOT gated — a visitor who signs
+   * in mid-session keeps whatever a previous session left, and refusing to
+   * show them their own bag would be strange.
+   */
+  const gate = useSignInGate();
+
 
   const refresh = useCallback(async () => {
     try {
@@ -124,6 +139,15 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const add = useCallback<CartApi['add']>(
     async (variantId, quantity = 1, label) => {
+      // Clerk is still deciding; do nothing rather than send a signed-in
+      // shopper to a sign-in page they do not need.
+      if (!gate.ready) return false;
+      if (!gate.signedIn) {
+        toast('Sign in to add this to your bag.');
+        gate.goToSignIn();
+        return false;
+      }
+
       const next = await run(() =>
         api.post<Cart>('/cart/items', {
           variantId,
@@ -137,7 +161,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       startTransition(() => setOpen(true));
       return true;
     },
-    [run, toast]
+    [run, toast, gate]
   );
 
   const setQuantity = useCallback<CartApi['setQuantity']>(
