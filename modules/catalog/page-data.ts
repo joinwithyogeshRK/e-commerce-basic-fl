@@ -107,12 +107,12 @@ export type ShopData = {
  * `cache.ts` asked for exactly this: cache a read when a measurement says it
  * needs it, and tag it so the existing invalidators start having an effect.
  */
-const cachedCategoryTree = unstable_cache(getCategoryTree, ['catalog:category-tree'], {
+export const cachedCategoryTree = unstable_cache(getCategoryTree, ['catalog:category-tree'], {
   tags: [CACHE_TAGS.categories],
   revalidate: 300,
 });
 
-const cachedCollections = unstable_cache(listActiveCollections, ['catalog:collections'], {
+export const cachedCollections = unstable_cache(listActiveCollections, ['catalog:collections'], {
   tags: [CACHE_TAGS.collections],
   revalidate: 300,
 });

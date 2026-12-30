@@ -1,6 +1,11 @@
 import { money } from '@/lib/format';
-import { loadShopData, parseQuery } from '@/modules/catalog/page-data';
-import { listProductCardsBySlugs } from '@/modules/catalog/repository';
+import { cachedCollections, parseQuery } from '@/modules/catalog/page-data';
+import {
+  cheapestInCategory,
+  listProductCardsBySlugs,
+  listProducts,
+} from '@/modules/catalog/repository';
+import { cachedCategoryTree } from '@/modules/catalog/page-data';
 import type { HomeSection } from '@/modules/platform/home-sections';
 import type { ProductCardData } from '@/components/shop/ProductCard';
 import Hero from '@/components/home/Hero';
@@ -98,15 +103,21 @@ async function gridProducts(
           ? { category: config.categorySlug, limit }
           : { sort: 'newest' as const, limit };
 
-  const data = await loadShopData(parseQuery({}, query));
-  return data.products.slice(0, limit);
+  // The listing only. A product grid needs products; `loadShopData` would
+  // also run six facet counts, the collection list and the bundle offer for
+  // a filter rail this section does not have.
+  const { items } = await listProducts(parseQuery({}, query));
+  return items.slice(0, limit);
 }
 
 /** Tiles for the category band — explicit when chosen, derived otherwise. */
 async function bandCards(
   config: Extract<HomeSection, { kind: 'category_band' }>['config']
 ): Promise<BandCard[]> {
-  const base = await loadShopData(parseQuery({}, { sort: 'newest', limit: 1 }));
+  // The cached tree, not the page loader. This needs categories and nothing
+  // else; `loadShopData` would also run the listing, six facet counts, the
+  // collection list and the bundle offer.
+  const base = { categories: await cachedCategoryTree() };
 
   const chosen =
     config.tiles.length > 0
@@ -135,22 +146,24 @@ async function bandCards(
 
   if (chosen.length === 0) return [];
 
-  // "from X" must be that category's own cheapest live product, so one
-  // keyset read per tile. Quoting the store's global minimum on every card
-  // would be wrong on all but one of them.
-  const cheapest = await Promise.all(
-    chosen.map((c) => loadShopData(parseQuery({}, { category: c.slug, sort: 'price_asc', limit: 1 })))
-  );
+  /**
+   * "from X" is that category's own cheapest live product.
+   *
+   * One narrow query per tile, not one `loadShopData` per tile — that
+   * loader also runs six facet counts, the collection list and the bundle
+   * offer, so five tiles cost about fifty round trips to read five numbers.
+   */
+  const cheapest = await Promise.all(chosen.map((c) => cheapestInCategory(c.slug)));
 
   return chosen.map((c, i) => {
-    // Price and currency are read from the SAME product; taking them from
-    // different places is the mistake that let a cart add rupees to dollars.
-    const p = cheapest[i]?.products[0];
+    // Price and currency come from the SAME row; taking them from different
+    // places is the mistake that let a cart add rupees to dollars.
+    const p = cheapest[i];
     return {
       label: c.name,
       href: `/category/${c.slug}`,
       image: c.image ?? CATEGORY_IMAGE[c.slug] ?? FALLBACK_IMAGE,
-      from: p?.minPrice ? money(Number(p.minPrice) / 100, p.currency) : null,
+      from: p ? money(Number(p.minPrice) / 100, p.currency) : null,
     };
   });
 }
@@ -208,7 +221,7 @@ async function renderSection(section: HomeSection) {
       // key, and resolving it through search finds nothing.
       const product = section.config.productSlug
         ? (await listProductCardsBySlugs([section.config.productSlug]))[0]
-        : (await loadShopData(parseQuery({}, { sort: 'newest', limit: 1 }))).products[0];
+        : (await listProducts(parseQuery({}, { sort: 'newest', limit: 1 }))).items[0];
       if (!product) return null;
       return (
         <Spotlight
@@ -232,8 +245,8 @@ async function renderSection(section: HomeSection) {
     }
 
     case 'discover': {
-      const data = await loadShopData(parseQuery({}, { sort: 'newest', limit: 1 }));
-      const live = data.collections.filter((c) => c.productCount > 0);
+      // Collections only, from the cached reader.
+      const live = (await cachedCollections()).filter((c) => c.productCount > 0);
       const cards: DiscoverCard[] =
         section.config.cards.length > 0
           ? section.config.cards.map((c, i) => ({
@@ -266,9 +279,12 @@ async function renderSection(section: HomeSection) {
       return <Editorial key={key} {...section.config} />;
 
     case 'style_pills': {
-      const data = await loadShopData(parseQuery({}, { sort: 'newest', limit: 1 }));
       return (
-        <StylePills key={key} title={section.config.title} collections={data.collections} />
+        <StylePills
+          key={key}
+          title={section.config.title}
+          collections={await cachedCollections()}
+        />
       );
     }
 

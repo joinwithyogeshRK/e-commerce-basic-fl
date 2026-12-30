@@ -839,6 +839,48 @@ export async function listProductCardsBySlugs(
   return slugs.map((s) => bySlug.get(s)).filter((c): c is ProductCard => c !== undefined);
 }
 
+/**
+ * The cheapest live product in one category, as a price only.
+ *
+ * ── Why this exists ────────────────────────────────────────────────────────
+ * The home page's category band shows "from ₹999" on each tile, and it got
+ * that by calling `loadShopData` once per tile. That is the full page
+ * loader: a listing query, six facet-count queries, the collection list and
+ * the bundle offer — roughly ten round trips, to read one number. Five tiles
+ * meant about fifty queries for five prices.
+ *
+ * Round trips are the cost that matters here. Each one to a managed Postgres
+ * is milliseconds at best and far more from a cold function, so the fix is
+ * to ask for the one thing needed.
+ */
+export async function cheapestInCategory(
+  slug: string,
+  exec: Executor = db()
+): Promise<{ minPrice: Minor; currency: string } | null> {
+  const d = exec as ReturnType<typeof getDb>;
+  const ids = await categorySubtreeIds(slug, d);
+  if (ids.length === 0) return null;
+
+  const [row] = await d
+    .select({ minPrice: products.minPrice, currency: products.currency })
+    .from(products)
+    .where(
+      and(
+        liveProduct(),
+        sql`exists (select 1 from ${productCategories} pc
+                    where pc.product_id = ${products}.id and pc.category_id in ${ids})`
+      )
+    )
+    .orderBy(asc(products.minPrice))
+    .limit(1);
+
+  if (!row || row.minPrice == null) return null;
+  return {
+    minPrice: Math.round(Number(row.minPrice) * 100) as Minor,
+    currency: row.currency,
+  };
+}
+
 export async function listProducts(
   query: ProductListQuery,
   exec: Executor = db()
