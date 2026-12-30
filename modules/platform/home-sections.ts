@@ -228,19 +228,42 @@ export async function reorderHomeSections(
 ): Promise<HomeSection[]> {
   const d = exec as ReturnType<typeof getDb>;
 
+  /**
+   * Two statements, not two per section.
+   *
+   * This used to loop and issue an UPDATE per row per pass — 2N round trips,
+   * so twelve sections cost twenty-four. Each one is a network hop to a
+   * managed Postgres, which is milliseconds at best and far more from
+   * somewhere distant; the reorder took over thirty seconds from a laptop in
+   * India and timed out its own test.
+   *
+   * The ordering is sent once as a VALUES list and joined against, so the
+   * whole parking pass is one statement and the whole write pass is another.
+   */
+  const pairs = sql.join(
+    orderedIds.map((id, i) => sql`(${id}::uuid, ${i}::int)`),
+    sql`, `
+  );
+
   await d.transaction(async (tx) => {
-    for (let i = 0; i < orderedIds.length; i += 1) {
-      await tx
-        .update(homeSections)
-        .set({ position: -(i + 1) })
-        .where(eq(homeSections.id, orderedIds[i]));
-    }
-    for (let i = 0; i < orderedIds.length; i += 1) {
-      await tx
-        .update(homeSections)
-        .set({ position: i, updatedBy: actorUserId, updatedAt: new Date() })
-        .where(eq(homeSections.id, orderedIds[i]));
-    }
+    // Park everything in a negative range nothing else uses. `position` is
+    // UNIQUE, so writing the new numbers directly collides the instant two
+    // rows want one slot — which swapping two adjacent sections does
+    // immediately.
+    await tx.execute(sql`
+      update ${homeSections} set position = -(v.pos + 1)
+      from (values ${pairs}) as v(id, pos)
+      where ${homeSections}.id = v.id
+    `);
+
+    await tx.execute(sql`
+      update ${homeSections}
+         set position = v.pos,
+             updated_by = ${actorUserId},
+             updated_at = now()
+      from (values ${pairs}) as v(id, pos)
+      where ${homeSections}.id = v.id
+    `);
   });
 
   return listHomeSections({ includeHidden: true }, d);
