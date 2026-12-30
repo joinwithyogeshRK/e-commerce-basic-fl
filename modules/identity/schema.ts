@@ -42,6 +42,22 @@ export const users = pgTable(
   'users',
   {
     id: primaryId(),
+    /**
+     * The Clerk identity this account is linked to.
+     *
+     * ── Why authentication moved out but the user row did not ──────────────
+     * Clerk answers "who is this person". Everything else about them — their
+     * orders, their addresses, their bag, and critically their roles and
+     * permissions — is relational data that belongs in this database and is
+     * referenced by foreign keys from eight other tables. Replacing the user
+     * row would mean rewriting all of it; linking to it costs one column.
+     *
+     * Nullable, because the accounts that predate Clerk have no Clerk
+     * identity and must keep working. Unique where present, because two
+     * local users claiming one Clerk identity means one person's orders
+     * appear in another person's history.
+     */
+    clerkUserId: varchar('clerk_user_id', { length: 64 }),
     /** Optional contact address. Not an authentication identity. */
     email: varchar('email', { length: 320 }),
     status: userStatusEnum('status').notNull().default('active'),
@@ -55,6 +71,9 @@ export const users = pgTable(
     uniqueIndex('users_email_lower_uq')
       .on(sql`lower(${t.email})`)
       .where(sql`${t.email} IS NOT NULL`),
+    uniqueIndex('users_clerk_id_uq')
+      .on(t.clerkUserId)
+      .where(sql`${t.clerkUserId} IS NOT NULL`),
     index('users_status_idx').on(t.status),
   ]
 );

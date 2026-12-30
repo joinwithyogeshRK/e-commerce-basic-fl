@@ -5,6 +5,7 @@ import { AppError, toAppError } from '../errors/app-error';
 import { runWithContext, log } from '../observability/context';
 import { correlationId } from '../ids';
 import { resolveSession, SESSION_COOKIE, type SessionPrincipal } from '../security/session';
+import { getClerkPrincipal } from '../security/clerk-session';
 import { requirePermission, type Permission } from '../security/rbac';
 import { enforceRateLimit, POLICIES, type RateLimitPolicy } from '../security/rate-limit';
 import { withIdempotency, type JsonSafe } from './idempotency';
@@ -95,6 +96,19 @@ export function route<TBody = undefined, TQuery = undefined, TParams = undefined
           // from a test — and an authorisation path that cannot be tested is
           // the last place to accept that trade.
           principal = await resolveSession(req.cookies.get(SESSION_COOKIE)?.value);
+
+          /**
+           * Then Clerk, if the cookie produced nobody.
+           *
+           * Cookie first here, the opposite of the page guard, and for the
+           * reason the comment above gives: the cookie is readable straight
+           * off the request, so a route stays invokable from a test. Clerk's
+           * `auth()` needs Next's request scope, so reaching for it first
+           * would make every authenticated route untestable — which is the
+           * last place to accept that trade.
+           */
+          if (!principal) principal = await getClerkPrincipal();
+
           if (options.auth === 'required' && !principal) throw AppError.unauthenticated();
         }
 

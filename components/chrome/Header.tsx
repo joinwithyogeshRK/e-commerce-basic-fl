@@ -3,11 +3,12 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { Menu, Search, ShoppingBag, User, X } from 'lucide-react';
+import { Menu, Search, ShoppingBag, X } from 'lucide-react';
 import { announcements, site } from '@/lib/site';
 import { useCart } from '@/components/cart/CartProvider';
 import SearchOverlay from '@/components/chrome/SearchOverlay';
 import Wordmark from '@/components/chrome/Wordmark';
+import AccountControl from '@/components/auth/AccountControl';
 
 export type NavItem = {
   label: string;
@@ -26,7 +27,15 @@ export type NavItem = {
  * loaded, and it quietly showed the entire catalogue — a menu cannot be
  * wrong about a catalogue it is derived from.
  */
-export default function Header({ nav }: { nav: NavItem[] }) {
+export default function Header({
+  nav,
+  clerkEnabled = false,
+}: {
+  nav: NavItem[];
+  /** Whether Clerk has keys. Decided on the server; the header is a client
+   *  component and must not read the environment itself. */
+  clerkEnabled?: boolean;
+}) {
   const { cart, setOpen } = useCart();
   const pathname = usePathname();
   const [stuck, setStuck] = useState(false);
@@ -143,13 +152,7 @@ export default function Header({ nav }: { nav: NavItem[] }) {
             >
               <Search size={20} strokeWidth={1.75} />
             </button>
-            <Link
-              href="/account/orders"
-              aria-label="Your account"
-              className="hidden p-2 text-ink-bright transition-colors hover:text-red sm:block"
-            >
-              <User size={20} strokeWidth={1.75} />
-            </Link>
+            <AccountControl enabled={clerkEnabled} />
             <button
               type="button"
               onClick={() => setOpen(true)}

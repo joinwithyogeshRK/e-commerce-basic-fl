@@ -4,6 +4,7 @@ import PromoBar from '@/components/chrome/PromoBar';
 import { announceableCoupons } from '@/modules/promotions/coupon-service';
 import Header, { type NavItem } from '@/components/chrome/Header';
 import { getCategoryTree } from '@/modules/catalog/repository';
+import { isClerkConfigured } from '@/core/security/clerk-session';
 import Footer from '@/components/chrome/Footer';
 import CartDrawer from '@/components/cart/CartDrawer';
 import StickyCartBar from '@/components/cart/StickyCartBar';
@@ -92,7 +93,7 @@ export default async function StorefrontLayout({ children }: { children: React.R
           endsAt={promo.endsAt ? promo.endsAt.toISOString() : null}
         />
       )}
-      <Header nav={await navigation()} />
+      <Header nav={await navigation()} clerkEnabled={isClerkConfigured()} />
       <main id="main" className="min-h-[60vh]">
         {children}
       </main>

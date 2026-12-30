@@ -30,6 +30,8 @@
     "demo:products": "tsx scripts/add-demo-products.ts"
   },
   "dependencies": {
+    "@clerk/nextjs": "^7.15.3",
+    "@clerk/themes": "^2.4.57",
     "@neon/config": "^1.14.22",
     "@neon/env": "^2.1.25",
     "@neondatabase/serverless": "^1.2.2",

@@ -120,6 +120,13 @@
       "when": 1798542314269,
       "tag": "0016_manual_fulfillment",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798563170077,
+      "tag": "0017_clerk_identity",
+      "breakpoints": true
     }
   ]
 }

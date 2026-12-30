@@ -3,6 +3,7 @@ import { Roboto_Condensed, Instrument_Sans } from 'next/font/google';
 import './globals.css';
 import { site } from '@/lib/site';
 import { ToastProvider } from '@/lib/toast';
+import ClerkWrapper from '@/components/auth/ClerkWrapper';
 
 /** Condensed grotesque for everything structural — headings, prices, buttons. */
 const condensed = Roboto_Condensed({
@@ -50,10 +51,12 @@ export const viewport: Viewport = {
  */
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${condensed.variable} ${body.variable}`}>
-      <body className="min-h-screen bg-base font-sans text-ink">
-        <ToastProvider>{children}</ToastProvider>
-      </body>
-    </html>
+    <ClerkWrapper>
+      <html lang="en" className={`${condensed.variable} ${body.variable}`}>
+        <body className="min-h-screen bg-base font-sans text-ink">
+          <ToastProvider>{children}</ToastProvider>
+        </body>
+      </html>
+    </ClerkWrapper>
   );
 }
