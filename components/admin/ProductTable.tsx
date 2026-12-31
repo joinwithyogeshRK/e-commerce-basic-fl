@@ -4,7 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState, useTransition } from 'react';
-import { Pencil, Search, Trash2 } from 'lucide-react';
+import { Pencil, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { money } from '@/lib/format';
 import { useMisc } from '@/lib/toast';
 
@@ -21,10 +21,20 @@ export type AdminProductRow = {
   version: number;
   variantCount: number;
   primaryImageUrl: string | null;
+  /** Set when the product has been deleted. Soft, and reversible. */
+  deletedAt: string | null;
   updatedAt: string;
 };
 
-const STATUSES = ['', 'draft', 'active', 'archived'];
+/**
+ * The status filter.
+ *
+ * `deleted` is not a product status — deletion is a timestamp, not a value in
+ * the enum — but it is what an operator looking for a product they removed
+ * would reach for. It maps to `includeDeleted` on the query rather than to
+ * `status`, which is why it is handled separately in `setParam`.
+ */
+const STATUSES = ['', 'draft', 'active', 'archived', 'deleted'];
 
 /**
  * The product table.
@@ -38,11 +48,14 @@ const STATUSES = ['', 'draft', 'active', 'archived'];
 export default function ProductTable({
   rows,
   activeStatus,
+  showingDeleted,
   activeQuery,
   nextCursor,
 }: {
   rows: AdminProductRow[];
   activeStatus: string;
+  /** True when the list is showing deleted products. */
+  showingDeleted: boolean;
   activeQuery: string;
   nextCursor: string | null;
 }) {
@@ -109,15 +122,35 @@ export default function ProductTable({
         </form>
 
         <div className="flex gap-1.5">
-          {STATUSES.map((s) => (
-            <button
-              key={s || 'all'}
-              onClick={() => setParam('status', s || null)}
-              className={`chip ${activeStatus === s ? 'chip-active' : ''}`}
-            >
-              {s === '' ? 'All' : s}
-            </button>
-          ))}
+          {STATUSES.map((s) => {
+            const isDeleted = s === 'deleted';
+            const active = isDeleted ? showingDeleted : !showingDeleted && activeStatus === s;
+            return (
+              <button
+                key={s || 'all'}
+                onClick={() => {
+                  // "Deleted" is a different question from "what status",
+                  // so choosing it clears the status rather than stacking
+                  // with it — a deleted product is always archived, and
+                  // asking for "active and deleted" returns nothing.
+                  const next = new URLSearchParams(params.toString());
+                  next.delete('cursor');
+                  if (isDeleted) {
+                    next.set('includeDeleted', 'true');
+                    next.delete('status');
+                  } else {
+                    next.delete('includeDeleted');
+                    if (s) next.set('status', s);
+                    else next.delete('status');
+                  }
+                  startTransition(() => router.push(`/admin/products?${next.toString()}`));
+                }}
+                className={`chip ${active ? 'chip-active' : ''}`}
+              >
+                {s === '' ? 'All' : s}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -175,6 +208,22 @@ export default function ProductTable({
                 <td className="px-4 py-3 tabular-nums">{row.variantCount}</td>
                 <td className="px-4 py-3">
                   <div className="flex items-center justify-end gap-1.5">
+                    {/*
+                      A deleted product offers one thing: undo.
+                      Publishing or archiving something that has been deleted
+                      is a contradiction, and a row of controls that cannot
+                      apply is worse than no row at all.
+                    */}
+                    {row.deletedAt ? (
+                      <button
+                        disabled={busy === row.id}
+                        onClick={() => act(row, '/restore', 'POST')}
+                        className="btn-secondary btn-sm"
+                      >
+                        <RotateCcw size={13} /> Restore
+                      </button>
+                    ) : (
+                    <>
                     {row.status !== 'active' && (
                       <button
                         disabled={busy === row.id}
@@ -216,13 +265,16 @@ export default function ProductTable({
                     >
                       <Trash2 size={15} />
                     </button>
+                    </>
+                    )}
                   </div>
 
                   {confirm === row.id && (
                     <div className="mt-2 rounded-xl border border-sale/30 bg-sale/5 p-3 text-left">
                       <p className="text-[12.5px]">
-                        Delete <strong>{row.title}</strong>? It is removed from the storefront but
-                        kept so existing orders still resolve.
+                        Delete <strong>{row.title}</strong>? It is removed from the storefront
+                        but kept, so existing orders still resolve — and it can be restored
+                        from the Deleted filter.
                       </p>
                       <div className="mt-2 flex gap-2">
                         <button

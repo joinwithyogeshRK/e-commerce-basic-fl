@@ -4,6 +4,13 @@ import path from 'node:path';
 import { AppError } from '@/core/errors/app-error';
 import { log } from '@/core/observability/context';
 import { MAX_UPLOAD_BYTES_CLIENT } from '@/lib/upload-limits';
+import {
+  deleteObject,
+  keyFromPublicUrl,
+  publicUrlFor,
+  putObject,
+  readBucketConfig,
+} from '@/core/storage/neon-bucket';
 
 /**
  * Where an uploaded product photograph goes.
@@ -22,8 +29,10 @@ import { MAX_UPLOAD_BYTES_CLIENT } from '@/lib/upload-limits';
  * can serve them and keeps the row as a reference.
  *
  * ── The two drivers ────────────────────────────────────────────────────────
- * `blob`  — Vercel Blob, selected when BLOB_READ_WRITE_TOKEN is present.
- *           This is the one that works in production.
+ * `neon`  — Neon Object Storage, selected when the S3 credentials are
+ *           present. The bytes live beside the database that references
+ *           them, under the same account. This is the one that works in
+ *           production.
  * `disk`  — writes into `public/uploads` so the feature is usable on a
  *           developer's machine with no account anywhere. It REFUSES to run
  *           in production, because Vercel's filesystem is read-only and
@@ -34,6 +43,12 @@ import { MAX_UPLOAD_BYTES_CLIENT } from '@/lib/upload-limits';
  * With neither configured, `putImage` throws a message that says what to do,
  * and the admin screen offers the URL field instead. Nothing silently
  * pretends to have stored a file.
+ *
+ * ── On Vercel Blob, which used to be here ──────────────────────────────────
+ * It was added because I asserted, twice and wrongly, that Neon had no
+ * object storage. The credentials were in the environment the whole time.
+ * Keeping both would leave every future reader to work out which one is
+ * real, so the Blob driver is gone.
  */
 
 export type StoredImage = {
@@ -66,10 +81,10 @@ export function acceptedMimeTypes(): string[] {
   return Object.keys(ACCEPTED);
 }
 
-export type UploadDriver = 'blob' | 'disk' | 'none';
+export type UploadDriver = 'neon' | 'disk' | 'none';
 
 export function uploadDriver(): UploadDriver {
-  if (process.env.BLOB_READ_WRITE_TOKEN) return 'blob';
+  if (readBucketConfig()) return 'neon';
   if (process.env.NODE_ENV !== 'production') return 'disk';
   return 'none';
 }
@@ -84,22 +99,23 @@ export function isUploadConfigured(): boolean {
  */
 export function uploadAvailability(): { ok: boolean; reason: string } {
   switch (uploadDriver()) {
-    case 'blob':
-      return { ok: true, reason: 'Photographs are stored on Vercel Blob.' };
+    case 'neon':
+      return { ok: true, reason: 'Photographs are stored in Neon Object Storage.' };
     case 'disk':
       return {
         ok: true,
         reason:
           'Photographs are being saved to this machine’s public/uploads folder. ' +
-          'That works for development only — set BLOB_READ_WRITE_TOKEN before deploying.',
+          'That works for development only — the bucket credentials are what a ' +
+          'deployment needs.',
       };
     default:
       return {
         ok: false,
         reason:
           'Uploading is not set up yet, so photographs have to be added by pasting ' +
-          'a web address. Connect a Vercel Blob store to this project to turn ' +
-          'uploading on.',
+          'a web address. Set AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID and ' +
+          'AWS_SECRET_ACCESS_KEY to turn uploading on.',
       };
   }
 }
@@ -214,9 +230,10 @@ export async function removeImage(url: string | null, storageKey: string | null)
   if (!url) return;
 
   try {
-    if (uploadDriver() === 'blob' && url.includes('.public.blob.vercel-storage.com')) {
-      const { del } = await import('@vercel/blob');
-      await del(url, { token: process.env.BLOB_READ_WRITE_TOKEN });
+    const config = readBucketConfig();
+    const key = keyFromPublicUrl(url);
+    if (config && key) {
+      await deleteObject(key, config);
       return;
     }
 
@@ -262,17 +279,18 @@ export async function putImage(
 
   const driver = uploadDriver();
 
-  if (driver === 'blob') {
-    const { put } = await import('@vercel/blob');
-    const result = await put(storageKey, Buffer.from(bytes), {
-      access: 'public',
-      contentType,
-      // The key already contains a UUID, so a second random suffix would only
-      // make the URL harder to match back to the row that stores it.
-      addRandomSuffix: false,
-      token: process.env.BLOB_READ_WRITE_TOKEN,
-    });
-    return { url: result.url, storageKey, width, height, bytes: bytes.byteLength };
+  if (driver === 'neon') {
+    const config = readBucketConfig();
+    if (!config) throw AppError.validation(uploadAvailability().reason);
+    await putObject(storageKey, bytes, contentType, config);
+    // Our own path, not the bucket's: see `publicUrlFor` for why.
+    return {
+      url: publicUrlFor(storageKey),
+      storageKey,
+      width,
+      height,
+      bytes: bytes.byteLength,
+    };
   }
 
   if (driver === 'disk') {

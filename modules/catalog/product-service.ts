@@ -595,6 +595,83 @@ export async function deleteProduct(productId: string, actor: Actor) {
   );
 }
 
+/**
+ * Brings a deleted product back.
+ *
+ * ── Why delete needed an undo ──────────────────────────────────────────────
+ * `deleteProduct` is a soft delete — it stamps `deleted_at` and deactivates
+ * the variants, because an order's line items reference a variant and
+ * erasing the row would take the order history with it. But nothing undid
+ * it, so from the operator's side "Delete" was permanent: a product removed
+ * by a mis-click could only come back by hand, in SQL. A reversible
+ * operation with no way to reverse it is a destructive one wearing a
+ * friendlier word.
+ *
+ * ── Why it comes back as a DRAFT ───────────────────────────────────────────
+ * Two reasons, and the second was found by a test rather than by thinking.
+ *
+ * It must not come back `active`: that would republish the product to the
+ * storefront the instant somebody undid a mistake, a second surprise on top
+ * of the first. Restoring puts the row back; it does not decide the thing
+ * should be on sale.
+ *
+ * It must not come back `archived` either, which is what this did first.
+ * `PRODUCT_STATES` deliberately forbids `archived -> active` — an archived
+ * product has to pass back through draft — so restoring to archived left
+ * the operator holding a product they had restored and could not publish,
+ * with "A archived product cannot move directly to active." as the only
+ * explanation. Draft is the state that is both off the storefront and
+ * one step from being on it.
+ *
+ * ── Why the variants come back active ──────────────────────────────────────
+ * `deleteProduct` stamps `deleted_at` AND sets `is_active` to false in one
+ * write, so restore reverses both. Clearing only `deleted_at` — which this
+ * did first — gave the product its variants back with none of them
+ * sellable, and publishing then failed with "This product is not ready to
+ * publish" on a product that looked complete. Found by a test, not by
+ * reading it.
+ *
+ * The imprecision is acknowledged: a variant deliberately switched off
+ * before the product was deleted comes back on, because nothing records
+ * which of the two writes turned it off. Recording that is a column and a
+ * migration for an undo path, and the colours-and-sizes screen can switch
+ * one back off in a click. A restored product that cannot be sold is the
+ * worse failure.
+ */
+export async function restoreProduct(productId: string, actor: Actor) {
+  return withTransaction(
+    async (tx) => {
+      const [before] = await tx.select().from(products).where(eq(products.id, productId)).limit(1);
+      if (!before) throw AppError.notFound('product');
+      if (!before.deletedAt) return before;
+
+      const [updated] = await tx
+        .update(products)
+        .set({ deletedAt: null, status: 'draft', archivedAt: null, updatedAt: new Date() })
+        .where(eq(products.id, productId))
+        .returning();
+
+      await tx
+        .update(productVariants)
+        .set({ deletedAt: null, isActive: true })
+        .where(eq(productVariants.productId, productId));
+
+      await recordAudit(
+        {
+          action: 'catalog.product.restored',
+          resourceType: 'product',
+          resourceId: productId,
+          changes: { slug: before.slug, title: before.title, restoredTo: 'draft' },
+          actor,
+        },
+        tx
+      );
+      return updated;
+    },
+    { name: 'catalog.restoreProduct' }
+  );
+}
+
 /* ------------------------------------------------------------------ *
  *  Variants
  * ------------------------------------------------------------------ */

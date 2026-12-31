@@ -41,33 +41,33 @@ const CATEGORY_IMAGE: Record<string, string> = {
   men: '/brand/cat-hoodies.jpg',
   women: '/brand/cat-outerwear.jpg',
   accessories: '/brand/texture-fabric.jpg',
-  footwear: '/catalog/short-grit.jpg',
-  clothing: '/catalog/crew-ash.jpg',
+  footwear: '/api/v1/media/catalogue/4c0215f9450b14c357e848d459a26c9e.jpg',
+  clothing: '/api/v1/media/catalogue/4955058c3686cd122c37ff0c6362c842.jpg',
 
-  'mens-training': '/catalog/m-vest-training.jpg',
-  'mens-knitwear': '/catalog/m-hoodie-slate.jpg',
-  'mens-outerwear': '/catalog/m-jacket-shell.jpg',
+  'mens-training': '/api/v1/media/catalogue/74e86184bab03317f932823729fd8d13.jpg',
+  'mens-knitwear': '/api/v1/media/catalogue/9f188aa8ee0edc2e9d4dbc9a694df603.jpg',
+  'mens-outerwear': '/api/v1/media/catalogue/c16f655e0cbb1d725b39c66c35d9df3a.jpg',
   'mens-bottoms': '/brand/cat-bottoms.jpg',
   'mens-shirts': '/brand/cat-tees.jpg',
-  'mens-footwear': '/catalog/short-grit.jpg',
+  'mens-footwear': '/api/v1/media/catalogue/4c0215f9450b14c357e848d459a26c9e.jpg',
 
-  'womens-training': '/catalog/w-legging-black.jpg',
-  'womens-knitwear': '/catalog/w-hoodie-oat.jpg',
-  'womens-outerwear': '/catalog/w-jacket-shell.jpg',
-  'womens-bottoms': '/catalog/w-pant-studio.jpg',
-  'womens-dresses': '/catalog/w-tank-studio.jpg',
+  'womens-training': '/api/v1/media/catalogue/7d581fdb22fafb841932ca268d674d87.jpg',
+  'womens-knitwear': '/api/v1/media/catalogue/23c4924f4fc360c874b0d6b130289719.jpg',
+  'womens-outerwear': '/api/v1/media/catalogue/75f5e2da0bd8257fb90a18e985120783.jpg',
+  'womens-bottoms': '/api/v1/media/catalogue/dc9231e700fa8585d14e147bfd333e4d.jpg',
+  'womens-dresses': '/api/v1/media/catalogue/dd68a2a52ce65f850b7d81b42e9b4ce1.jpg',
 
-  watches: '/catalog/a-bottle-steel.jpg',
-  bags: '/catalog/a-backpack.jpg',
-  headwear: '/catalog/a-cap-black.jpg',
+  watches: '/api/v1/media/catalogue/cb3f767f143b1e95ad1441b1fd004545.jpg',
+  bags: '/api/v1/media/catalogue/436fe96e40aaa4aef5f8a4928ee023a6.jpg',
+  headwear: '/api/v1/media/catalogue/aa8d03150c490c7df69bd43e50f23ea2.jpg',
 };
 const FALLBACK_IMAGE = '/brand/texture-fabric.jpg';
 
 const DISCOVER_IMAGE = [
-  '/catalog/hoodie-onyx.jpg',
-  '/catalog/jacket-night.jpg',
-  '/catalog/tee-slate.jpg',
-  '/catalog/pant-tactical.jpg',
+  '/api/v1/media/catalogue/bd4480d6783d31a8a1e350c49d0cd43a.jpg',
+  '/api/v1/media/catalogue/cb3de24a7dc3dfdbacdcc6d041b184ba.jpg',
+  '/api/v1/media/catalogue/8ddcfd518a978873ce3b5abe3043da5f.jpg',
+  '/api/v1/media/catalogue/d44819a7304c31b12cd8bc77f747259b.jpg',
 ];
 
 /* ------------------------------------------------------------------ *

@@ -75,12 +75,12 @@ export const bundleTiers: { label: string; total: string; each: string; best?: b
  * ship with placeholder photography.
  */
 export const feed = [
-  { src: '/catalog/hoodie-shadow.jpg', alt: 'Hooded figure in a parking structure' },
-  { src: '/catalog/tee-street.jpg', alt: 'Street portrait' },
-  { src: '/catalog/jacket-storm.jpg', alt: 'Outerwear on a staircase' },
-  { src: '/catalog/pant-tactical.jpg', alt: 'Panelled trousers, seated' },
-  { src: '/catalog/crew-ash.jpg', alt: 'Crew neck, crouched' },
-  { src: '/catalog/jacket-night.jpg', alt: 'Jacket and beanie at night' },
+  { src: '/api/v1/media/catalogue/193ff75040936014d0e53b26bd63776e.jpg', alt: 'Hooded figure in a parking structure' },
+  { src: '/api/v1/media/catalogue/6026e3d282e8c69cf555ead3dfb0343e.jpg', alt: 'Street portrait' },
+  { src: '/api/v1/media/catalogue/afe29ab844afe83517235b37cd827931.jpg', alt: 'Outerwear on a staircase' },
+  { src: '/api/v1/media/catalogue/d44819a7304c31b12cd8bc77f747259b.jpg', alt: 'Panelled trousers, seated' },
+  { src: '/api/v1/media/catalogue/4955058c3686cd122c37ff0c6362c842.jpg', alt: 'Crew neck, crouched' },
+  { src: '/api/v1/media/catalogue/cb3de24a7dc3dfdbacdcc6d041b184ba.jpg', alt: 'Jacket and beanie at night' },
 ] as const;
 
 /** Rotating announcement lines. Nothing here promises anything operational. */

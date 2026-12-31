@@ -87,7 +87,9 @@ describe('dimensions, read from the file itself', () => {
 describe('when no storage is configured', () => {
   it('refuses to write in production rather than pretending to', async () => {
     vi.stubEnv('NODE_ENV', 'production');
-    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
+    vi.stubEnv('AWS_ENDPOINT_URL_S3', '');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
 
     expect(uploadDriver()).toBe('none');
     expect(uploadAvailability().ok).toBe(false);
@@ -96,20 +98,36 @@ describe('when no storage is configured', () => {
 
   it('says what to do about it, not merely that it failed', () => {
     vi.stubEnv('NODE_ENV', 'production');
-    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
-    expect(uploadAvailability().reason).toMatch(/Blob/);
+    vi.stubEnv('AWS_ENDPOINT_URL_S3', '');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
+    expect(uploadAvailability().reason).toMatch(/AWS_ENDPOINT_URL_S3/);
     // And it must still offer the route that does work.
     expect(uploadAvailability().reason).toMatch(/web address/);
   });
 
-  it('prefers Blob over the local disk whenever a token exists', () => {
-    vi.stubEnv('BLOB_READ_WRITE_TOKEN', 'vercel_blob_rw_test_token');
+  it('prefers the Neon bucket over the local disk whenever it is configured', () => {
+    vi.stubEnv('AWS_ENDPOINT_URL_S3', 'https://example.storage.neon.tech');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', 'key');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'secret');
     vi.stubEnv('NODE_ENV', 'development');
-    expect(uploadDriver()).toBe('blob');
+    expect(uploadDriver()).toBe('neon');
+  });
+
+  it('needs ALL THREE credentials, not some of them', () => {
+    // A half-configured deployment must fall through to a driver that works
+    // rather than build a client that fails on first use.
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('AWS_ENDPOINT_URL_S3', 'https://example.storage.neon.tech');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'secret');
+    expect(uploadDriver()).toBe('disk');
   });
 
   it('warns that the development driver is not for production', () => {
-    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
+    vi.stubEnv('AWS_ENDPOINT_URL_S3', '');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
     vi.stubEnv('NODE_ENV', 'development');
     const availability = uploadAvailability();
     expect(availability.ok).toBe(true);
@@ -119,7 +137,9 @@ describe('when no storage is configured', () => {
 
 describe('the development driver', () => {
   it('writes the real bytes where the URL says they are', async () => {
-    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
+    vi.stubEnv('AWS_ENDPOINT_URL_S3', '');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
     vi.stubEnv('NODE_ENV', 'development');
 
     const bytes = png(640, 800);
@@ -150,7 +170,9 @@ describe('the development driver', () => {
   });
 
   it('derives the extension from the bytes’ type, never from a filename', async () => {
-    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
+    vi.stubEnv('AWS_ENDPOINT_URL_S3', '');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
     vi.stubEnv('NODE_ENV', 'development');
 
     const productId = 'test-product-extension';
@@ -181,7 +203,9 @@ describe('the development driver', () => {
  */
 describe('removing a stored file', () => {
   it('does nothing for an image that was never stored here', async () => {
-    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
+    vi.stubEnv('AWS_ENDPOINT_URL_S3', '');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
     vi.stubEnv('NODE_ENV', 'development');
     // A photograph added by pasting a web address is hosted by somebody
     // else. Deleting their file is neither possible nor ours to attempt.
@@ -190,7 +214,9 @@ describe('removing a stored file', () => {
   });
 
   it('deletes a file the disk driver wrote', async () => {
-    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
+    vi.stubEnv('AWS_ENDPOINT_URL_S3', '');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
     vi.stubEnv('NODE_ENV', 'development');
 
     const productId = 'test-product-removal';
@@ -208,7 +234,9 @@ describe('removing a stored file', () => {
   });
 
   it('never throws, because the row is already gone', async () => {
-    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
+    vi.stubEnv('AWS_ENDPOINT_URL_S3', '');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
     vi.stubEnv('NODE_ENV', 'development');
     // A leaked blob costs a fraction of a penny; a 500 on "remove this
     // photograph" costs the operator their afternoon.

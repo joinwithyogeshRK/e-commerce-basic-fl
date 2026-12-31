@@ -46,6 +46,7 @@ export default async function AdminProductsPage({
     version: p.version,
     variantCount: p.variantCount,
     primaryImageUrl: p.primaryImageUrl,
+    deletedAt: p.deletedAt ? p.deletedAt.toISOString() : null,
     updatedAt: p.updatedAt.toISOString(),
   }));
 
@@ -68,6 +69,7 @@ export default async function AdminProductsPage({
 
       <ProductTable
         rows={rows}
+        showingDeleted={query.includeDeleted}
         activeStatus={query.status ?? ''}
         activeQuery={query.q ?? ''}
         nextCursor={result.nextCursor}
