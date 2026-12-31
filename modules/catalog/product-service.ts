@@ -3,6 +3,7 @@ import type { Tx } from '@/core/db/client';
 import { sqlState, violatedConstraint, withTransaction } from '@/core/db/transaction';
 import { AppError } from '@/core/errors/app-error';
 import { fromNumericString } from '@/core/money';
+import { removeImage } from '@/core/storage/image-store';
 import { log } from '@/core/observability/context';
 import type { SessionPrincipal } from '@/core/security/session';
 import { diff, recordAudit } from '@/modules/platform/audit-service';
@@ -1120,7 +1121,7 @@ export async function updateProductImage(
 }
 
 export async function deleteProductImage(productId: string, imageId: string, actor: Actor) {
-  return withTransaction(
+  const removed = await withTransaction(
     async (tx) => {
       const [deleted] = await tx
         .delete(productImages)
@@ -1149,14 +1150,27 @@ export async function deleteProductImage(productId: string, imageId: string, act
           action: 'catalog.image.deleted',
           resourceType: 'product_image',
           resourceId: imageId,
-          changes: { productId },
+          changes: { productId, url: deleted.url },
           actor,
         },
         tx
       );
+
+      return deleted;
     },
     { name: 'catalog.deleteProductImage' }
   );
+
+  /*
+   * The file, after the row — and outside the transaction.
+   *
+   * After, because a file deleted first would leave a catalogue pointing at
+   * nothing if the row delete then failed; a wasted file is the cheaper
+   * mistake. Outside, because object storage is a network call to a third
+   * party and holding a database transaction open across it turns their
+   * slow day into our lock contention.
+   */
+  await removeImage(removed.url, removed.storageKey);
 }
 
 export async function reorderProductImages(productId: string, order: string[], actor: Actor) {

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '@/core/errors/app-error';
+import { log } from '@/core/observability/context';
 import { MAX_UPLOAD_BYTES_CLIENT } from '@/lib/upload-limits';
 
 /**
@@ -188,6 +189,52 @@ export function readDimensions(bytes: Uint8Array): { width: number | null; heigh
  * from the uploaded filename, so a file called `shoe.jpg.html` cannot decide
  * what it is served as.
  */
+/**
+ * Removes a stored file.
+ *
+ * ── Why this exists ────────────────────────────────────────────────────────
+ * `deleteProductImage` removed the row and left the bytes. Nothing else ever
+ * looks at an unreferenced blob, so they accumulate silently and are billed
+ * for just the same — and the only way to find them later is to diff the
+ * bucket against the table, which nobody does.
+ *
+ * ── Why a failure here is not an error ─────────────────────────────────────
+ * The row is already gone by the time this runs, and it has to be: deleting
+ * the file first would risk removing the picture of an image row that then
+ * fails to delete, which is a broken catalogue rather than a wasted file. So
+ * a failure is logged and swallowed. A leaked blob costs a fraction of a
+ * penny; a 500 on "remove this photograph" costs the operator their
+ * afternoon.
+ *
+ * Takes the stored URL, and does nothing for a row that has none — an image
+ * added by pasting a web address is hosted by somebody else, and deleting
+ * their file is neither possible nor ours to attempt.
+ */
+export async function removeImage(url: string | null, storageKey: string | null): Promise<void> {
+  if (!url) return;
+
+  try {
+    if (uploadDriver() === 'blob' && url.includes('.public.blob.vercel-storage.com')) {
+      const { del } = await import('@vercel/blob');
+      await del(url, { token: process.env.BLOB_READ_WRITE_TOKEN });
+      return;
+    }
+
+    // The disk driver. Only paths this process wrote, identified by the key
+    // it generated — never a path taken from the url.
+    if (storageKey && url.startsWith('/uploads/')) {
+      const filename = storageKey.split('/').pop();
+      const productId = storageKey.split('/')[1];
+      if (!filename || !productId) return;
+      await rm(path.join(process.cwd(), 'public', 'uploads', 'products', productId, filename), {
+        force: true,
+      });
+    }
+  } catch (error) {
+    log().warn('storage.image_delete_failed', { url, reason: String(error) });
+  }
+}
+
 export async function putImage(
   bytes: Uint8Array,
   contentType: string,

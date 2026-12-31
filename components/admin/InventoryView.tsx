@@ -6,6 +6,7 @@ import { useState, useTransition } from 'react';
 import {
   AlertTriangle,
   History,
+  ImageOff,
   PackagePlus,
   Search,
   SlidersHorizontal,
@@ -30,6 +31,8 @@ export type InventoryItem = {
   variantId: string;
   productId: string;
   productTitle: string;
+  /** The photograph for this colour, when the catalogue has one. */
+  imageUrl: string | null;
   sku: string;
   options: Record<string, string>;
   onHand: number;
@@ -253,10 +256,44 @@ export default function InventoryView({
             {items.map((item) => (
               <tr key={item.variantId} className="border-t border-line">
                 <td className="px-4 py-3">
-                  <p className="font-medium">{item.productTitle}</p>
-                  <p className="text-[12px] text-ink-muted">
-                    {describeOptions(item.options) || 'No options'}
-                  </p>
+                  {/*
+                    The picture, beside the name.
+                    A stock list reads as rows of near-identical text —
+                    "Anchor Jogger L·Grey Marl" four times over — and the
+                    person counting the shelf is holding the garment, not the
+                    SKU. The thumbnail is how you know you are adjusting the
+                    right one. It prefers a photograph of this row's own
+                    colour; see `stockThumbnail`.
+                  */}
+                  <div className="flex items-center gap-3">
+                    <span className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-line bg-ink/5">
+                      {item.imageUrl ? (
+                        // A plain <img>: these urls are arbitrary hosts and
+                        // next/image would need each one allow-listed in
+                        // next.config before a photograph could appear.
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={item.imageUrl}
+                          alt=""
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <span
+                          aria-hidden
+                          className="flex h-full w-full items-center justify-center text-ink-faint"
+                        >
+                          <ImageOff size={15} strokeWidth={1.5} />
+                        </span>
+                      )}
+                    </span>
+                    <span className="min-w-0">
+                      <p className="font-medium">{item.productTitle}</p>
+                      <p className="text-[12px] text-ink-muted">
+                        {describeOptions(item.options) || 'No options'}
+                      </p>
+                    </span>
+                  </div>
                 </td>
                 <td className="px-4 py-3 font-mono text-[12px] text-ink-muted">{item.sku}</td>
                 <td className="px-4 py-3 text-right tabular-nums">{item.onHand}</td>
@@ -376,6 +413,7 @@ export default function InventoryView({
                                 variantId: u.variantId,
                                 productId: '',
                                 productTitle: u.productTitle,
+                                imageUrl: null,
                                 sku: u.sku,
                                 options: u.options,
                                 onHand: 0,

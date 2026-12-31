@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MAX_UPLOAD_BYTES,
+  removeImage,
   acceptedMimeTypes,
   putImage,
   readDimensions,
@@ -165,5 +166,54 @@ describe('the development driver', () => {
         force: true,
       });
     }
+  });
+});
+
+/**
+ * Removing the file as well as the row.
+ *
+ * ── The leak this closes ───────────────────────────────────────────────────
+ * `deleteProductImage` removed the database row and left the bytes behind.
+ * Nothing ever looks at an unreferenced blob, so they accumulate silently
+ * and are billed just the same, and the only way to find them afterwards is
+ * to diff the bucket against the table — which nobody does. Found by
+ * deleting two test uploads and then seeing both still listed in the store.
+ */
+describe('removing a stored file', () => {
+  it('does nothing for an image that was never stored here', async () => {
+    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
+    vi.stubEnv('NODE_ENV', 'development');
+    // A photograph added by pasting a web address is hosted by somebody
+    // else. Deleting their file is neither possible nor ours to attempt.
+    await expect(removeImage('https://images.example.com/x.jpg', null)).resolves.toBeUndefined();
+    await expect(removeImage(null, null)).resolves.toBeUndefined();
+  });
+
+  it('deletes a file the disk driver wrote', async () => {
+    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
+    vi.stubEnv('NODE_ENV', 'development');
+
+    const productId = 'test-product-removal';
+    const stored = await putImage(png(8, 8), 'image/png', productId);
+    const onDisk = path.join(process.cwd(), 'public', stored.url);
+    await expect(readFile(onDisk)).resolves.toBeTruthy();
+
+    await removeImage(stored.url, stored.storageKey);
+
+    await expect(readFile(onDisk)).rejects.toThrow();
+    await rm(path.join(process.cwd(), 'public', 'uploads', 'products', productId), {
+      recursive: true,
+      force: true,
+    });
+  });
+
+  it('never throws, because the row is already gone', async () => {
+    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
+    vi.stubEnv('NODE_ENV', 'development');
+    // A leaked blob costs a fraction of a penny; a 500 on "remove this
+    // photograph" costs the operator their afternoon.
+    await expect(
+      removeImage('/uploads/products/missing/nope.jpg', 'products/missing/nope.jpg')
+    ).resolves.toBeUndefined();
   });
 });

@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { getDb, type Executor } from '@/core/db/client';
-import { productVariants, products } from '@/modules/catalog/schema';
+import { productImages, productVariants, products } from '@/modules/catalog/schema';
 import { users } from '@/modules/identity/schema';
 import { inventory, inventoryMovements, warehouses } from './schema';
 import { availableSql, lowStockSql } from './availability';
@@ -45,6 +45,8 @@ export type InventoryRow = {
   productId: string;
   productTitle: string;
   productSlug: string;
+  /** Photograph for this row's colour, or the product's main one. */
+  imageUrl: string | null;
   sku: string;
   options: Record<string, string>;
   onHand: number;
@@ -109,6 +111,36 @@ export async function getInventorySummary(exec: Executor = db()) {
  *  Inventory list
  * ------------------------------------------------------------------ */
 
+/**
+ * The photograph to show beside a stock row.
+ *
+ * ── Why a lateral subquery ─────────────────────────────────────────────────
+ * A plain join on `product_images` multiplies rows before the limit is
+ * applied — fifty balances each with four photographs is two hundred rows to
+ * page over — and a second query per row is fifty round trips to a database
+ * in another region. This resolves one url per row in the same trip, which
+ * is the shape `catalog/repository` already uses for product cards.
+ *
+ * ── Why it prefers the variant's own colour ────────────────────────────────
+ * A stock row is one size of one colour, and the point of the thumbnail is
+ * to tell Grey Marl from Rosewood at a glance. So an image pinned to a
+ * variant of the same colour wins; the product's main photograph is the
+ * fallback, which is right for a product that does not vary by colour and
+ * honest for one whose colours have not been photographed yet.
+ */
+const stockThumbnail = sql<string | null>`(
+  select i.url from ${productImages} i
+  left join ${productVariants} iv on iv.id = i.variant_id
+  where i.product_id = ${products}.id
+  order by
+    (iv.options->>'color' is not null
+      and iv.options->>'color' = ${productVariants}.options->>'color') desc,
+    i.is_primary desc,
+    i.position asc,
+    i.id asc
+  limit 1
+)`;
+
 export async function listInventory(
   query: InventoryListQuery,
   exec: Executor = db()
@@ -157,6 +189,7 @@ export async function listInventory(
       productId: products.id,
       productTitle: products.title,
       productSlug: products.slug,
+      imageUrl: stockThumbnail,
       sku: productVariants.sku,
       options: productVariants.options,
       onHand: inventory.onHand,
