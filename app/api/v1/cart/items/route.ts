@@ -50,7 +50,12 @@ export const POST = route<AddToCartInput>(
 
     // `replayed` lets a client distinguish "your retry was absorbed" from
     // "that added again", without exposing anything about the key or owner.
-    return { ...serializeCart(await getCartView(owner)), replayed: result.replayed };
+    // `result.cartId` is the cart the add just wrote to — no need to look
+    // it up by owner a second time.
+    return {
+      ...serializeCart(await getCartView(owner, undefined, result.cartId)),
+      replayed: result.replayed,
+    };
   }
 );
 

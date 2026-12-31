@@ -99,10 +99,23 @@ function selectableOptions(raw: unknown): Record<string, string> {
  * Returns an empty view rather than throwing when no cart exists: a shopper
  * who has never added anything has an empty bag, not an error.
  */
-export async function getCartView(owner: Owner, exec: Executor = db()): Promise<CartView> {
+export async function getCartView(
+  owner: Owner,
+  exec: Executor = db(),
+  /**
+   * The cart's id, when the caller already knows it.
+   *
+   * Every write path ends by re-reading the cart to return it, and each one
+   * was looking the cart up again by owner — a round trip spent rediscovering
+   * something the write had just told it. The whole add is sixteen sequential
+   * statements against a database in another region, so a free one is worth
+   * removing. Omitted, this looks the cart up as before.
+   */
+  knownCartId?: string
+): Promise<CartView> {
   const d = exec as ReturnType<typeof getDb>;
 
-  const cartId = await findCart(owner, d);
+  const cartId = knownCartId ?? (await findCart(owner, d));
   if (!cartId) return EMPTY_CART;
 
   const [cart] = await d

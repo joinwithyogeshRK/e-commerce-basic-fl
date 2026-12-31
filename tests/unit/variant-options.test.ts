@@ -6,11 +6,13 @@ import {
   humaniseKey,
   initialSelection,
   reachableValues,
+  buyState,
   resolveVariant,
   selectableOptions,
   toSelectableVariants,
   variantForDisplay,
   type SelectableVariant,
+  type Selection,
 } from '@/modules/catalog/variant-options';
 
 /**
@@ -324,5 +326,92 @@ describe('the photograph a partial selection should show', () => {
   it('returns null for a product with no colour dimension at all', () => {
     const plain = [variant({ size: 'S' }), variant({ size: 'M' })];
     expect(variantForDisplay(plain, { size: '' })).toBeNull();
+  });
+});
+
+/**
+ * The buy button and the stock line, which used to disagree.
+ *
+ * ── The reported failure ───────────────────────────────────────────────────
+ * "Sometimes after choosing the options the button still looks disabled."
+ * Picking a SIZE before a COLOUR printed a red "Unavailable" beside a size
+ * with twenty-five in stock, while the button read "Choose an option" — so
+ * the page both told the shopper the garment could not be had and implied
+ * they had not chosen anything.
+ *
+ * The cause was one boolean doing two jobs. `resolveVariant` returns null
+ * for "not finished choosing" and for "that combination does not exist",
+ * and both the label and the stock line read that null as the second.
+ */
+describe('buyState', () => {
+  const shirt: SelectableVariant[] = [
+    variant({ size: 'S', color: 'White' }),
+    variant({ size: 'M', color: 'White' }),
+    variant({ size: 'S', color: 'Blue' }),
+  ];
+  const dims = buildOptionDimensions(shirt);
+
+  it('asks for the dimension that is actually missing', () => {
+    // Size chosen, colour not. The bug: this said "Unavailable".
+    const state = buyState(dims, { size: 'S' }, null, false);
+    expect(state.availability).toBe('unknown');
+    expect(state.missing).toEqual(['colour']);
+    expect(state.label).toBe('Choose a colour');
+    expect(state.disabled).toBe(true);
+  });
+
+  it('asks for a size when the colour came first', () => {
+    const state = buyState(dims, { color: 'White' }, null, false);
+    expect(state.missing).toEqual(['size']);
+    expect(state.label).toBe('Choose a size');
+  });
+
+  it('never calls a selection unavailable before it is complete', () => {
+    // The heart of it: "not yet known" must not render as "no".
+    const partials: Selection[] = [{}, { size: 'S' }, { color: 'Blue' }];
+    for (const selection of partials) {
+      expect(buyState(dims, selection, null, false).availability).not.toBe('unavailable');
+    }
+  });
+
+  it('offers the bag once the selection resolves', () => {
+    const state = buyState(dims, { size: 'S', color: 'Blue' }, shirt[2], false);
+    expect(state).toEqual({
+      label: 'Add to bag',
+      disabled: false,
+      availability: 'in-stock',
+      missing: [],
+    });
+  });
+
+  it('says sold out — not "choose an option" — for a complete but dead combination', () => {
+    // M/Blue is not made. The shopper HAS chosen everything, so telling them
+    // to choose is both false and a dead end.
+    const state = buyState(dims, { size: 'M', color: 'Blue' }, null, false);
+    expect(state.availability).toBe('unavailable');
+    expect(state.disabled).toBe(true);
+    expect(state.label).toMatch(/sold out/i);
+    expect(state.label).not.toMatch(/choose/i);
+  });
+
+  it('reads as English, not as a template slot', () => {
+    const colour = buyState(dims, { size: 'S' }, null, false);
+    expect(colour.label).toBe('Choose a colour');
+    // A vowel-initial dimension takes "an".
+    const odd = buildOptionDimensions([
+      variant({ edition: 'First' }),
+      variant({ edition: 'Second' }),
+    ]);
+    expect(buyState(odd, {}, null, false).label).toBe('Choose an edition');
+  });
+
+  it('handles a product with nothing to choose', () => {
+    const only = variant({});
+    expect(buyState([], {}, only, true).label).toBe('Add to bag');
+    expect(buyState([], {}, null, true)).toMatchObject({
+      label: 'Unavailable',
+      disabled: true,
+      availability: 'unavailable',
+    });
   });
 });

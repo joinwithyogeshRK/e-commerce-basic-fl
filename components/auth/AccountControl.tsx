@@ -17,6 +17,16 @@ import { Show, UserButton } from '@clerk/nextjs';
  * `Show` rather than `SignedIn`/`SignedOut`: those were removed in Clerk v7
  * (Core 3). They are still exported, and they throw at render time, which
  * is how this was found — during a production build, not in development.
+ *
+ * ── Why the signed-out branch still points at the account ──────────────────
+ * Clerk is one of two front doors; the phone one-time code is the other,
+ * and `Show when="signed-out"` only knows about Clerk. A customer signed in
+ * by SMS code was shown a "Sign in" icon by the shop they were already
+ * signed into. Rather than have the header ask the server who the visitor
+ * is — a request on every page load, for a question only this icon has —
+ * it links to `/account`, which knows: `requireUser` renders the account
+ * for anyone signed in by either door and redirects everyone else to sign
+ * in, carrying them back afterwards. One link, correct for both.
  */
 export default function AccountControl({ enabled }: { enabled: boolean }) {
   // Clerk not configured: fall back to the account page, which handles its
@@ -37,8 +47,8 @@ export default function AccountControl({ enabled }: { enabled: boolean }) {
     <>
       <Show when="signed-out">
         <Link
-          href="/sign-in"
-          aria-label="Sign in"
+          href="/account"
+          aria-label="Your account"
           className="hidden p-2 text-ink-bright transition-colors hover:text-red sm:block"
         >
           <User size={20} strokeWidth={1.75} />

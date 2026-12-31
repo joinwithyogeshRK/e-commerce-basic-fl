@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { ChevronDown, Ruler } from 'lucide-react';
+import { withArticles, type Availability } from '@/modules/catalog/variant-options';
 
 /**
  * Stock line, size guide and height-based suggestion.
@@ -29,8 +30,17 @@ type Props = {
   onPick: (size: string) => void;
   /** The product's own stated fit, if it has one. */
   fit?: string | null;
-  /** Whether the chosen variant can actually be bought. */
-  inStock: boolean;
+  /**
+   * Whether the current selection can be bought.
+   *
+   * Three-valued on purpose. This took a boolean derived from
+   * `variant?.isActive`, which is false both when a combination is sold out
+   * AND when the shopper simply has not picked a colour yet — so choosing a
+   * size first printed a red "Unavailable" against a size with stock.
+   */
+  availability: Availability;
+  /** Dimensions still unchosen, so the line can say what is missing. */
+  missing: string[];
 };
 
 /** Height bands, coarse enough to be honest about what they can tell you. */
@@ -49,7 +59,7 @@ function suggestionFor(index: number, sizes: string[]): string | null {
   return sizes[Math.min(pos, sizes.length - 1)] ?? null;
 }
 
-export default function SizeHelp({ sizes, selected, onPick, fit, inStock }: Props) {
+export default function SizeHelp({ sizes, selected, onPick, fit, availability, missing }: Props) {
   const [guideOpen, setGuideOpen] = useState(false);
   const [band, setBand] = useState<number | null>(null);
 
@@ -62,16 +72,25 @@ export default function SizeHelp({ sizes, selected, onPick, fit, inStock }: Prop
     <div className="mt-6 space-y-5">
       {/* Item 7 — what the current choice actually means. */}
       <p className="font-sans text-[13px] text-ink-dim">
-        {selected ? (
+        {!selected ? (
+          'Choose a size to check availability'
+        ) : availability === 'unknown' ? (
+          // The honest answer when a colour is still outstanding. Saying
+          // "Unavailable" here was a claim about stock made before anything
+          // had been looked up.
           <>
-            <span className={inStock ? 'text-ink' : 'text-red'}>
-              {inStock ? 'In stock' : 'Unavailable'}
+            Size {selected}
+            <span aria-hidden> · </span>
+            choose {withArticles(missing)} to check availability
+          </>
+        ) : (
+          <>
+            <span className={availability === 'in-stock' ? 'text-ink' : 'text-red'}>
+              {availability === 'in-stock' ? 'In stock' : 'Unavailable'}
             </span>
             <span aria-hidden> · </span>
             Size {selected}
           </>
-        ) : (
-          'Choose a size to check availability'
         )}
       </p>
 

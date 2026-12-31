@@ -141,8 +141,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     async (variantId, quantity = 1, label) => {
       // Clerk is still deciding; do nothing rather than send a signed-in
       // shopper to a sign-in page they do not need.
+      // Clerk is still deciding; do nothing rather than send a signed-in
+      // shopper to a sign-in page they do not need.
       if (!gate.ready) return false;
-      if (!gate.signedIn) {
+      // Clerk is not the only door. `ensureSignedIn` checks the phone-code
+      // session too, and only now — at the click — so a browsing visitor
+      // never pays for the question.
+      if (!(await gate.ensureSignedIn())) {
         toast('Sign in to add this to your bag.');
         gate.goToSignIn();
         return false;

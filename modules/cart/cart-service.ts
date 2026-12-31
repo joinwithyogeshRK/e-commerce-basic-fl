@@ -70,7 +70,10 @@ export async function ensureCart(owner: Owner, tx: Tx): Promise<string> {
   const existing = await findCart(owner, tx);
   if (existing) return existing;
 
-  await tx
+  // `returning` so the common case — this owner's first cart — costs one
+  // round trip instead of two. The re-read below still runs when the insert
+  // hits the index, which is the only case that needs it.
+  const [inserted] = await tx
     .insert(carts)
     .values(
       owner.kind === 'user'
@@ -83,8 +86,13 @@ export async function ensureCart(owner: Owner, tx: Tx): Promise<string> {
             expiresAt: new Date(Date.now() + GUEST_CART_TTL_DAYS * 86_400_000),
           }
     )
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: carts.id });
 
+  if (inserted) return inserted.id;
+
+  // The conflict path: another tab created it between the read and the
+  // insert, so the index did its job and the row to use is theirs.
   const created = await findCart(owner, tx);
   if (!created) throw AppError.internal('Cart could not be created.');
   return created;
@@ -302,6 +310,19 @@ export async function applyAddToCart(
   input: { variantId: string; quantity: number },
   tx: Tx
 ): Promise<{ cartId: string; variantId: string; quantity: number }> {
+    /*
+     * Sequential, deliberately.
+     *
+     * These two lookups are independent and `Promise.all` is the obvious
+     * move — but a transaction is one connection, and node-postgres queues
+     * queries on a connection rather than running them at once. The query
+     * log confirms it: both still arrive one after the other. Wrapping them
+     * buys nothing and reads as if it does, which is worse than leaving
+     * them plain.
+     *
+     * Cutting the real cost here means issuing fewer statements, not
+     * issuing them differently. See `getCartView` below for one that went.
+     */
     const variant = await loadAddableVariant(input.variantId, tx);
     const cartId = await ensureCart(owner, tx);
     await assertCartCurrency(cartId, variant.currency, tx);

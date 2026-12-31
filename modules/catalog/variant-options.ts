@@ -355,3 +355,96 @@ function swatchImageIndex(detail: { variants: VariantRow[]; images: ImageRow[] }
   }
   return index;
 }
+
+/* ------------------------------------------------------------------ *
+ *  What the buy button should say
+ * ------------------------------------------------------------------ */
+
+export type Availability = 'unknown' | 'in-stock' | 'unavailable';
+
+export type BuyState = {
+  /** The primary button's words. */
+  label: string;
+  disabled: boolean;
+  /** Whether the current selection can be bought — see the three cases below. */
+  availability: Availability;
+  /**
+   * Human labels of the dimensions still unchosen, in dimension order.
+   * Empty once the selection is complete.
+   */
+  missing: string[];
+};
+
+/**
+ * Resolves the button and the stock line together, from one set of rules.
+ *
+ * ── The bug this exists to prevent ─────────────────────────────────────────
+ * `resolveVariant` returns null for two situations that feel nothing alike:
+ * "you have not finished choosing" and "that combination cannot be bought".
+ * Both were rendered as a greyed-out button reading "Choose an option".
+ *
+ * Worse, the stock line beside it was fed `Boolean(variant?.isActive)` — a
+ * plain boolean over the same null — so picking a size BEFORE a colour
+ * printed a red **Unavailable** against a size with twenty-five in stock.
+ * The shopper had chosen an option, was told the thing was unavailable, and
+ * the button still said "Choose an option". Reported as "sometimes after
+ * choosing the options the button still looks disabled", which is exactly
+ * what it looks like from the outside.
+ *
+ * Availability is therefore three-valued, because it genuinely has three
+ * answers: not yet known, yes, and no. A boolean cannot carry "not yet", and
+ * collapsing it onto "no" is how a sellable garment came to be advertised as
+ * unavailable.
+ *
+ * The button also names what is still needed — "Choose a colour" rather than
+ * "Choose an option" — so a shopper who has picked one of two dimensions is
+ * told which one is outstanding instead of being left to find it.
+ */
+export function buyState(
+  dimensions: OptionDimension[],
+  selection: Selection,
+  variant: SelectableVariant | null,
+  optionless: boolean
+): BuyState {
+  // One variant, nothing to choose. It is buyable or it is not.
+  if (optionless) {
+    return variant
+      ? { label: 'Add to bag', disabled: false, availability: 'in-stock', missing: [] }
+      : { label: 'Unavailable', disabled: true, availability: 'unavailable', missing: [] };
+  }
+
+  const missing = dimensions.filter((d) => !selection[d.key]).map((d) => d.label.toLowerCase());
+
+  if (missing.length > 0) {
+    return {
+      label: `Choose ${article(missing[0])} ${missing[0]}`,
+      disabled: true,
+      // Not "unavailable": nothing has been established yet either way.
+      availability: 'unknown',
+      missing,
+    };
+  }
+
+  // Everything is chosen. Now null means the combination genuinely has no
+  // purchasable variant behind it.
+  return variant
+    ? { label: 'Add to bag', disabled: false, availability: 'in-stock', missing: [] }
+    : {
+        label: 'Sold out in this combination',
+        disabled: true,
+        availability: 'unavailable',
+        missing: [],
+      };
+}
+
+/** "a colour", "an option" — so the button reads as English, not as a slot. */
+function article(word: string): string {
+  return /^[aeiou]/i.test(word) ? 'an' : 'a';
+}
+
+/** `["colour"]` -> "a colour"; `["size","colour"]` -> "a size and a colour". */
+export function withArticles(words: string[]): string {
+  const parts = words.map((w) => `${article(w)} ${w}`);
+  if (parts.length <= 1) return parts[0] ?? '';
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}

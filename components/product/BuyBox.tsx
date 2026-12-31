@@ -4,12 +4,14 @@ import { useMemo, useState } from 'react';
 import { Heart, ShoppingBag } from 'lucide-react';
 import {
   buildOptionDimensions,
+  buyState,
   describeSelection,
   hasNoSelectableOptions,
   initialSelection,
   reachableValues,
   resolveVariant,
   variantForDisplay,
+  withArticles,
   type SelectableVariant,
   type Selection,
 } from '@/modules/catalog/variant-options';
@@ -78,6 +80,15 @@ export default function BuyBox({
   const to = prices.length ? Math.max(...prices) : null;
   const currency = variants[0]?.currency ?? 'INR';
 
+  /**
+   * The button and the stock line, decided together.
+   *
+   * Previously each worked it out separately from the same `variant === null`
+   * and reached different conclusions — see `buyState` for the contradiction
+   * that produced.
+   */
+  const buy = buyState(dimensions, selection, variant, optionless);
+
   const shownPrice = variant ? variant.price : from;
   const shownCompare = variant ? variant.compareAtPrice : null;
   const off =
@@ -97,7 +108,14 @@ export default function BuyBox({
 
   async function addToBag() {
     if (!variant) {
-      toast('Choose an option first.', 'error');
+      // Says which of the two cases it is, rather than assuming the shopper
+      // simply has not started.
+      toast(
+        buy.missing.length > 0
+          ? `Choose ${withArticles(buy.missing)} first.`
+          : 'That combination is not available.',
+        'error'
+      );
       return;
     }
     await add(variant.id, 1, title);
@@ -232,18 +250,23 @@ export default function BuyBox({
         selected={selectedSize}
         onPick={(value) => choose(sizeKey!, value)}
         fit={fit ?? null}
-        inStock={Boolean(variant?.isActive)}
+        availability={buy.availability}
+        missing={buy.missing}
       />
 
       <div className="mt-9 flex gap-2.5">
         <button
           type="button"
           onClick={addToBag}
-          disabled={busy || (!variant && !optionless)}
+          disabled={busy || buy.disabled}
           className="btn-red h-14 flex-1 text-[16px]"
         >
           <ShoppingBag size={18} strokeWidth={2.25} />
-          {variant || optionless ? 'Add to bag' : 'Choose an option'}
+          {/* The add is a round trip to a database two continents away and
+              can take seconds. Leaving the label as "Add to bag" while the
+              button greys out is indistinguishable from a button that was
+              disabled all along — which is precisely how this was reported. */}
+          {busy ? 'Adding…' : buy.label}
         </button>
 
         {features.wishlist && (
