@@ -35,6 +35,7 @@
     "@neon/config": "^1.14.22",
     "@neon/env": "^2.1.25",
     "@neondatabase/serverless": "^1.2.2",
+    "@vercel/blob": "^3.0.1",
     "drizzle-orm": "^0.45.4",
     "framer-motion": "^14.14.0",
     "libphonenumber-js": "^1.13.18",

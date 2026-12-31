@@ -27,11 +27,15 @@ type Envelope<T> =
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
+  // FormData sets its own content-type, including the multipart boundary the
+  // server needs to split the parts. Declaring JSON over the top of it makes
+  // the body unparseable at the other end.
+  const sendsForm = typeof FormData !== 'undefined' && init?.body instanceof FormData;
   try {
     res = await fetch(`/api/v1${path}`, {
       ...init,
       headers: {
-        ...(init?.body ? { 'content-type': 'application/json' } : {}),
+        ...(init?.body && !sendsForm ? { 'content-type': 'application/json' } : {}),
         ...init?.headers,
       },
       // Session and guest-cart cookies are httpOnly; they ride along here.
@@ -72,6 +76,9 @@ export const api = {
     request<T>(path, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) }),
   del: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'DELETE', body: body === undefined ? undefined : JSON.stringify(body) }),
+  /** Multipart POST — file uploads. Same envelope handling as the rest. */
+  upload: <T>(path: string, form: FormData) =>
+    request<T>(path, { method: 'POST', body: form }),
 };
 
 /**

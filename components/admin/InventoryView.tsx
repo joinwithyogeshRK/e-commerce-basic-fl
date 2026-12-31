@@ -53,10 +53,10 @@ export type InventorySummary = {
 };
 
 const SORTS = [
-  { key: 'product', label: 'Product' },
-  { key: 'sku', label: 'SKU' },
-  { key: 'available_asc', label: 'Lowest availability' },
-  { key: 'available_desc', label: 'Highest availability' },
+  { key: 'product', label: 'Sort: by product' },
+  { key: 'sku', label: 'Sort: by code' },
+  { key: 'available_asc', label: 'Sort: least left first' },
+  { key: 'available_desc', label: 'Sort: most left first' },
 ];
 
 export default function InventoryView({
@@ -104,9 +104,8 @@ export default function InventoryView({
     <>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow">Operations</p>
-          <h1 className="mt-2 font-display text-[clamp(1.8rem,3.6vw,2.4rem)] font-semibold tracking-tight">
-            Inventory
+          <h1 className="font-display text-[clamp(1.8rem,3.6vw,2.4rem)] font-semibold tracking-tight">
+            Stock
           </h1>
           <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[13px] text-ink-muted">
             <WarehouseIcon size={14} />
@@ -124,7 +123,7 @@ export default function InventoryView({
 
         <div className="flex flex-wrap gap-2.5">
           <Link href="/admin/inventory/movements" className="btn-secondary">
-            <History size={15} /> Movement history
+            <History size={15} /> Stock history
           </Link>
           {canWrite && (
             <button onClick={() => setAction({ kind: 'receive', item: null })} className="btn-primary">
@@ -152,33 +151,37 @@ export default function InventoryView({
 
       {/* units */}
       <div className="mt-7 grid grid-cols-3 gap-3">
-        <Stat label="On hand" value={summary.onHand} hint="Physical units" />
-        <Stat label="Reserved" value={summary.reserved} hint="Promised to customers" />
+        <Stat label="On the shelf" value={summary.onHand} hint="Units physically here" />
         <Stat
-          label="Available to sell"
+          label="Held for orders"
+          value={summary.reserved}
+          hint="Already promised to a customer"
+        />
+        <Stat
+          label="Free to sell"
           value={summary.available}
-          hint="On hand − reserved − safety stock"
+          hint="What a customer can buy right now"
         />
       </div>
 
       {/* variants, by state */}
       <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Tracked variants" value={summary.trackedVariants} hint="Have a stock record" />
+        <Stat label="Items counted" value={summary.trackedVariants} hint="Sizes with a stock number" />
         <Stat
-          label="Untracked variants"
+          label="Not counted yet"
           value={summary.untrackedVariants}
-          hint="Never received — stock unknown, not zero"
+          hint="Never received — unknown, not zero"
         />
         <Stat
-          label="Low stock"
+          label="Running low"
           value={summary.lowStock}
-          hint="At or below reorder point"
+          hint="At or below the level you set"
           tone={summary.lowStock > 0 ? 'warn' : undefined}
         />
         <Stat
-          label="Out of stock"
+          label="Sold out"
           value={summary.outOfStock}
-          hint="Tracked, nothing sellable left"
+          hint="Counted, and nothing left to sell"
           tone={summary.outOfStock > 0 ? 'warn' : undefined}
         />
       </div>
@@ -196,7 +199,7 @@ export default function InventoryView({
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Product or SKU"
+            placeholder="Search a product or code"
             className="w-[260px] rounded-full border border-line bg-surface py-2.5 pl-10 pr-4 text-[13px] outline-none focus:border-forest"
           />
         </form>
@@ -205,7 +208,7 @@ export default function InventoryView({
           onClick={() => setParam('lowStock', filters.lowStock ? null : 'true')}
           className={`chip ${filters.lowStock ? 'chip-active' : ''}`}
         >
-          <AlertTriangle size={12} /> Low stock only
+          <AlertTriangle size={12} /> Only what is running low
         </button>
 
         <label className="sr-only" htmlFor="sort">Sort</label>
@@ -226,12 +229,12 @@ export default function InventoryView({
         <table className="w-full min-w-[920px] text-[13px]">
           <thead className="bg-surface text-left text-[11px] uppercase tracking-wide2 text-ink-muted">
             <tr>
-              <th className="px-4 py-3 font-medium">Product / variant</th>
-              <th className="px-4 py-3 font-medium">SKU</th>
-              <th className="px-4 py-3 text-right font-medium">On hand</th>
-              <th className="px-4 py-3 text-right font-medium">Reserved</th>
-              <th className="px-4 py-3 text-right font-medium">Safety</th>
-              <th className="px-4 py-3 text-right font-medium">Available</th>
+              <th className="px-4 py-3 font-medium">Item</th>
+              <th className="px-4 py-3 font-medium">Code</th>
+              <th className="px-4 py-3 text-right font-medium">On the shelf</th>
+              <th className="px-4 py-3 text-right font-medium">Held</th>
+              <th className="px-4 py-3 text-right font-medium">Kept back</th>
+              <th className="px-4 py-3 text-right font-medium">Free to sell</th>
               <th className="px-4 py-3 text-right font-medium">Reorder at</th>
               {canWrite && <th className="px-4 py-3 text-right font-medium">Actions</th>}
             </tr>
@@ -242,7 +245,7 @@ export default function InventoryView({
                 <td colSpan={canWrite ? 8 : 7} className="px-4 py-16 text-center text-ink-muted">
                   {filters.lowStock
                     ? 'Nothing is below its reorder point.'
-                    : 'No tracked stock matches those filters.'}
+                    : 'Nothing counted matches that search.'}
                 </td>
               </tr>
             )}
@@ -264,7 +267,7 @@ export default function InventoryView({
                     {item.available}
                   </span>
                   {item.isLowStock && (
-                    <AlertTriangle size={12} className="ml-1.5 inline text-sale" aria-label="Low stock" />
+                    <AlertTriangle size={12} className="ml-1.5 inline text-sale" aria-label="Running low" />
                   )}
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums text-ink-muted">
@@ -282,23 +285,23 @@ export default function InventoryView({
                       <button
                         onClick={() => setAction({ kind: 'adjust', item })}
                         className="btn-secondary btn-sm"
-                        title="Correct this balance"
+                        title="Correct the count for this item"
                       >
                         <Wrench size={13} /> Adjust
                       </button>
                       <button
                         onClick={() => setAction({ kind: 'damage', item })}
                         className="btn-secondary btn-sm"
-                        title="Write off damaged stock"
+                        title="Record stock that was damaged, lost or stolen"
                       >
-                        Write off
+                        Damaged
                       </button>
                       <button
                         onClick={() => setThresholdItem(item)}
                         className="btn-secondary btn-sm"
-                        title="Safety stock and reorder point"
+                        title="Set how much to keep back, and when to reorder"
                       >
-                        <SlidersVertical size={13} /> Thresholds
+                        <SlidersVertical size={13} /> Levels
                       </button>
                       <Link
                         href={`/admin/inventory/movements?variantId=${item.variantId}`}
@@ -319,7 +322,7 @@ export default function InventoryView({
       {pagination.pages > 1 && (
         <div className="mt-5 flex items-center justify-between text-[13px] text-ink-muted">
           <span>
-            Page {pagination.page} of {pagination.pages} · {pagination.total} rows
+            Page {pagination.page} of {pagination.pages} · {pagination.total} items
           </span>
           <div className="flex gap-2">
             <button
@@ -345,11 +348,11 @@ export default function InventoryView({
         <section className="mt-12">
           <div className="flex items-center gap-2">
             <SlidersHorizontal size={15} className="text-ink-muted" />
-            <h2 className="text-[15px] font-medium">Never received</h2>
+            <h2 className="text-[15px] font-medium">Never counted</h2>
           </div>
           <p className="mt-1 text-[12.5px] text-ink-muted">
-            These variants have no stock record at all. Their stock is unknown, not zero — record a
-            receipt to open a balance.
+            These have never been counted, so the shop does not know how many there are —
+            unknown, not zero. Receive a delivery to start counting them.
           </p>
           <div className="mt-4 overflow-hidden rounded-2xl border border-line">
             <table className="w-full text-[13px]">

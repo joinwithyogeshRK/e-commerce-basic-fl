@@ -944,6 +944,8 @@ export async function addProductImage(
   productId: string,
   input: {
     url: string;
+    /** Provider-independent object key, when the file was uploaded here. */
+    storageKey?: string | null;
     variantId?: string | null;
     alt?: string | null;
     role?: 'gallery' | 'swatch' | 'lifestyle' | 'size_chart';
@@ -963,9 +965,30 @@ export async function addProductImage(
         .limit(1);
       if (!product || product.deletedAt) throw AppError.notFound('product');
 
+      /*
+       * Position and primacy are decided here, not by the caller.
+       *
+       * A product's first photograph becomes its main one automatically.
+       * Leaving that to whoever uploads means the common case — one picture,
+       * just added — produces a product with images and no main image, which
+       * the storefront renders as a blank card. Nobody would choose that, so
+       * nobody is asked.
+       */
+      const [existing] = await tx
+        .select({
+          count: sql<number>`count(*)::int`,
+          maxPosition: sql<number>`COALESCE(MAX(${productImages.position}), -1)::int`,
+        })
+        .from(productImages)
+        .where(eq(productImages.productId, productId));
+
+      const isFirst = Number(existing?.count ?? 0) === 0;
+      const isPrimary = input.isPrimary || isFirst;
+      const position = input.position ?? Number(existing?.maxPosition ?? -1) + 1;
+
       // One primary per product is a partial unique index, so the previous
       // primary must be demoted in the same transaction or the insert fails.
-      if (input.isPrimary) {
+      if (isPrimary) {
         await tx
           .update(productImages)
           .set({ isPrimary: false })
@@ -978,10 +1001,11 @@ export async function addProductImage(
           productId,
           variantId: input.variantId ?? null,
           url: input.url,
+          storageKey: input.storageKey ?? null,
           alt: input.alt ?? null,
           role: input.role ?? 'gallery',
-          isPrimary: input.isPrimary ?? false,
-          position: input.position ?? 0,
+          isPrimary,
+          position,
           width: input.width ?? null,
           height: input.height ?? null,
         })
@@ -1000,6 +1024,70 @@ export async function addProductImage(
       return image;
     },
     { name: 'catalog.addProductImage' }
+  );
+}
+
+/**
+ * Changes an image's description, or makes it the main one.
+ *
+ * ── Why "make this the main one" is an update and not a delete-and-re-add ──
+ * Because re-adding loses the image's place in the gallery and its
+ * description, and because the obvious alternative — letting the screen send
+ * `isPrimary: true` on one row and `false` on the others — is three writes
+ * that can half-succeed, leaving a product with two main photographs or
+ * none. The partial unique index would reject the first case anyway; this
+ * does the demotion and the promotion in one transaction so neither can
+ * happen.
+ */
+export async function updateProductImage(
+  productId: string,
+  imageId: string,
+  input: { alt?: string | null; isPrimary?: boolean },
+  actor: Actor
+) {
+  return withTransaction(
+    async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(productImages)
+        .where(and(eq(productImages.id, imageId), eq(productImages.productId, productId)))
+        .limit(1);
+      if (!current) throw AppError.notFound('image');
+
+      if (input.isPrimary) {
+        await tx
+          .update(productImages)
+          .set({ isPrimary: false })
+          .where(and(eq(productImages.productId, productId), eq(productImages.isPrimary, true)));
+      }
+
+      const changes: Record<string, unknown> = {};
+      if (input.alt !== undefined) changes.alt = input.alt ?? null;
+      // Demoting the only main photograph would leave the product without
+      // one, so this promotes and never demotes. To change which is main,
+      // promote a different image.
+      if (input.isPrimary) changes.isPrimary = true;
+
+      const [updated] = await tx
+        .update(productImages)
+        .set({ ...changes, updatedAt: new Date() })
+        .where(eq(productImages.id, imageId))
+        .returning();
+
+      await recordAudit(
+        {
+          action: 'catalog.image.updated',
+          resourceType: 'product_image',
+          resourceId: imageId,
+          changes: { productId, before: { alt: current.alt, isPrimary: current.isPrimary }, after: changes },
+          actor,
+        },
+        tx
+      );
+
+      return updated;
+    },
+    { name: 'catalog.updateProductImage' }
   );
 }
 

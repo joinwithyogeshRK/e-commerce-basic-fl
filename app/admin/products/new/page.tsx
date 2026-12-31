@@ -22,6 +22,10 @@ export default async function NewProductPage() {
       <h1 className="mt-4 font-display text-[clamp(1.8rem,3.6vw,2.4rem)] font-semibold tracking-tight">
         New product
       </h1>
+      <p className="mt-2 text-[13px] text-ink-muted">
+        Save the details first. Photographs are added on the next screen, once the
+        product exists to attach them to.
+      </p>
 
       <CatalogProductForm
         mode="create"

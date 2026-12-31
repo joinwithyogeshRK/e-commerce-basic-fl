@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useState } from 'react';
-import { LogOut, Store } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { LogOut, Menu, Store, X } from 'lucide-react';
 
 /**
  * Admin chrome. Presentation only — authorisation happens in the server
@@ -14,6 +14,19 @@ import { LogOut, Store } from 'lucide-react';
  * a page that answers 403 is not navigation, it is a dead end with a label,
  * and the previous version of this file shipped one to a route that did not
  * exist at all.
+ *
+ * ── Why a grouped sidebar instead of one row of pills ──────────────────────
+ * Every destination used to sit in a single horizontally scrolling row:
+ * fourteen links of identical weight, several of them off-screen, with no
+ * clue which one you want. Reading all fourteen to find "Orders" is a cost
+ * paid on every single visit.
+ *
+ * The same fourteen links are now stacked under the headings the layout
+ * assigns them, in the order the work actually happens. Grouping is the whole
+ * point: four short lists are read at a glance, one long list is not. Nothing
+ * is hidden behind a disclosure — a non-technical operator should never have
+ * to remember which menu something lives in — so the sidebar is always open
+ * on a desktop and one tap away on a phone.
  */
 
 export type AdminNavItem = { href: string; label: string; group: string };
@@ -33,6 +46,11 @@ export default function AdminShell({
   const pathname = usePathname();
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // Following a link on a phone should put the menu away. Without this the
+  // overlay stays up over the page it just opened, which reads as a dead tap.
+  useEffect(() => setMenuOpen(false), [pathname]);
 
   async function signOut() {
     setSigningOut(true);
@@ -43,13 +61,70 @@ export default function AdminShell({
   const isActive = (href: string) =>
     href === '/admin' ? pathname === '/admin' : pathname.startsWith(href);
 
+  // Group order follows the order the layout listed them in, so the sidebar
+  // reads top to bottom in the order the day does.
+  const groups: { name: string; items: AdminNavItem[] }[] = [];
+  for (const item of nav) {
+    const existing = groups.find((g) => g.name === item.group);
+    if (existing) existing.items.push(item);
+    else groups.push({ name: item.group, items: [item] });
+  }
+
+  const current = nav.find((n) => isActive(n.href));
+
+  const sidebar = (
+    <nav aria-label="Admin sections" className="flex flex-col gap-6 pb-10">
+      {groups.map((group) => (
+        <div key={group.name}>
+          <h2 className="px-3 pb-1.5 font-sans text-[11px] uppercase tracking-[0.12em] text-ink-muted">
+            {group.name}
+          </h2>
+          <ul className="flex flex-col gap-0.5">
+            {group.items.map((n) => (
+              <li key={n.href}>
+                <Link
+                  href={n.href}
+                  aria-current={isActive(n.href) ? 'page' : undefined}
+                  className={`block rounded-card px-3 py-2 font-sans text-[13.5px] transition-colors ${
+                    isActive(n.href)
+                      ? 'bg-ink font-medium text-paper'
+                      : 'text-ink-soft hover:bg-ink/5 hover:text-ink-bright'
+                  }`}
+                >
+                  {n.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  );
+
   return (
     <div className="min-h-screen bg-paper">
       <header className="sticky top-0 z-40 border-b border-line bg-paper/90 backdrop-blur">
-        <div className="shell flex h-14 items-center justify-between gap-4">
-          <Link href="/admin" className="shrink-0 font-display text-[16px] font-semibold">
-            ATLASCO <span className="text-ink-muted">Admin</span>
-          </Link>
+        <div className="mx-auto flex h-14 max-w-[1400px] items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-expanded={menuOpen}
+              aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+              className="btn-ghost btn-sm shrink-0 lg:hidden"
+            >
+              {menuOpen ? <X size={16} /> : <Menu size={16} />}
+            </button>
+            <Link href="/admin" className="shrink-0 font-display text-[16px] font-semibold">
+              ATLASCO <span className="text-ink-muted">Admin</span>
+            </Link>
+            {/* On a phone the sidebar is hidden, so the header says where you are. */}
+            {current && (
+              <span className="min-w-0 truncate font-sans text-[13px] text-ink-muted lg:hidden">
+                / {current.label}
+              </span>
+            )}
+          </div>
 
           <div className="flex min-w-0 shrink items-center justify-end gap-2">
             <span className="hidden min-w-0 truncate text-[12px] text-ink-muted md:inline">
@@ -57,42 +132,43 @@ export default function AdminShell({
               {roles.length > 0 && <span className="ml-1.5">· {roles.join(', ')}</span>}
             </span>
             <Link href="/" className="btn-ghost btn-sm shrink-0">
-              <Store size={14} /> Storefront
+              <Store size={14} /> <span className="hidden sm:inline">Storefront</span>
             </Link>
             <button
               onClick={signOut}
               disabled={signingOut}
               className="btn-secondary btn-sm shrink-0"
             >
-              <LogOut size={14} /> {signingOut ? 'Signing out…' : 'Sign out'}
+              <LogOut size={14} />{' '}
+              <span className="hidden sm:inline">{signingOut ? 'Signing out…' : 'Sign out'}</span>
             </button>
           </div>
         </div>
-
-        {/*
-          One scrolling row at every width. The previous layout kept the links
-          inline beside the brand, which overflowed its container above about
-          nine items and painted them over the sign-out button.
-        */}
-        <nav className="border-t border-line">
-          <div className="shell flex gap-1 overflow-x-auto py-2">
-            {nav.map((n) => (
-              <Link
-                key={n.href}
-                href={n.href}
-                aria-current={isActive(n.href) ? 'page' : undefined}
-                className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[12.5px] transition-colors ${
-                  isActive(n.href) ? 'bg-ink text-paper' : 'text-ink-soft hover:bg-ink/5'
-                }`}
-              >
-                {n.label}
-              </Link>
-            ))}
-          </div>
-        </nav>
       </header>
 
-      <main className="shell py-8">{children}</main>
+      <div className="mx-auto flex max-w-[1400px] gap-8 px-4 sm:px-6">
+        {/* Desktop: always visible, sticky under the header. */}
+        <aside className="hidden w-52 shrink-0 pt-7 lg:block">
+          <div className="sticky top-[4.5rem]">{sidebar}</div>
+        </aside>
+
+        {/* Phone and tablet: the same list, over the page, dismissed on choice. */}
+        {menuOpen && (
+          <>
+            <button
+              type="button"
+              aria-label="Close menu"
+              onClick={() => setMenuOpen(false)}
+              className="fixed inset-0 top-14 z-30 bg-ink/40 lg:hidden"
+            />
+            <div className="fixed inset-y-14 left-0 z-40 w-64 overflow-y-auto border-r border-line bg-paper px-3 pt-5 lg:hidden">
+              {sidebar}
+            </div>
+          </>
+        )}
+
+        <main className="min-w-0 flex-1 py-7">{children}</main>
+      </div>
     </div>
   );
 }

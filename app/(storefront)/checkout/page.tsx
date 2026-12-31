@@ -10,6 +10,7 @@ import { money } from '@/lib/format';
 import { useCart } from '@/components/cart/CartProvider';
 import { useToast } from '@/lib/toast';
 import AddressForm from '@/components/checkout/AddressForm';
+import { checkoutBlocker } from '@/lib/checkout-blocker';
 
 /**
  * Checkout.
@@ -110,6 +111,17 @@ export default function CheckoutPage() {
       setQuote(q);
       setAddresses(a.addresses);
       setSelected((prev) => prev ?? a.addresses.find((x) => x.isDefault)?.id ?? a.addresses[0]?.id ?? null);
+      /*
+       * A customer with no saved address has exactly one thing to do here,
+       * and it was hidden behind a button.
+       *
+       * Nothing on this page works until an address exists — Place order is
+       * disabled without one — so leaving the form collapsed meant the only
+       * route forward was a dashed outline the customer had to notice and
+       * decide to press. First-time buyers reached a checkout where the
+       * button was dead and the step that would revive it was folded away.
+       */
+      if (a.addresses.length === 0) setAdding(true);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not load checkout.');
     }
@@ -258,6 +270,18 @@ export default function CheckoutPage() {
   }
 
   const issues = (quote.issues ?? []).map((i) => (typeof i === 'string' ? i : i.message));
+
+  /**
+   * Why Place order is off, or null when it is not. See
+   * `lib/checkout-blocker` for what this used to get wrong.
+   */
+  const blocker = checkoutBlocker({
+    selectedAddressId: selected,
+    addressCount: addresses?.length ?? 0,
+    placeable: quote.placeable,
+    issueCount: issues.length,
+    deliveryUnavailable: quote.deliveryUnavailable,
+  });
 
   return (
     <>
@@ -585,13 +609,18 @@ export default function CheckoutPage() {
               <button
                 type="button"
                 onClick={place}
-                disabled={placing || !selected || issues.length > 0}
+                disabled={placing || blocker !== null}
                 className="btn-red h-14 w-full"
               >
                 {placing ? 'Placing…' : 'Place order'}
               </button>
-              <p className="mt-3 text-center font-sans text-[11.5px] text-ink-faint">
-                Stock is reserved for you as soon as the order is placed.
+              <p
+                className={[
+                  'mt-3 text-center font-sans text-[11.5px]',
+                  blocker ? 'text-red' : 'text-ink-faint',
+                ].join(' ')}
+              >
+                {blocker ?? 'Stock is reserved for you as soon as the order is placed.'}
               </p>
             </div>
           </div>

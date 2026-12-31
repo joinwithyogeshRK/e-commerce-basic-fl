@@ -251,6 +251,18 @@ export const createImageSchema = z.object({
   height: z.int().min(1).max(20_000).nullish(),
 });
 
+/**
+ * Changing one image after the fact.
+ *
+ * `isPrimary` only ever promotes — see `updateProductImage`. There is no
+ * field for demoting, because a product with photographs and no main one is
+ * not a state anybody wants to be able to ask for.
+ */
+export const updateImageSchema = z.object({
+  alt: z.string().trim().max(300).nullish(),
+  isPrimary: z.literal(true).optional(),
+});
+
 export const reorderImagesSchema = z.object({
   order: z.array(uuidSchema).min(1).max(100),
 });
@@ -371,6 +383,7 @@ export type UpdateCategoryInput = z.infer<typeof updateCategorySchema>;
 export type CreateCollectionInput = z.infer<typeof createCollectionSchema>;
 export type UpdateCollectionInput = z.infer<typeof updateCollectionSchema>;
 export type CreateImageInput = z.infer<typeof createImageSchema>;
+export type UpdateImageInput = z.infer<typeof updateImageSchema>;
 export type DefaultVariantInput = z.infer<typeof defaultVariantSchema>;
 export type ProductListQuery = z.infer<typeof productListQuerySchema>;
 export type AdminProductListQuery = z.infer<typeof adminProductListQuerySchema>;

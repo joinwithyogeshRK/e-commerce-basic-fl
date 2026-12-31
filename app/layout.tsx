@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Roboto_Condensed, Instrument_Sans } from 'next/font/google';
 import './globals.css';
-import { site } from '@/lib/site';
+import { cachedStorefrontIdentity } from '@/modules/platform/storefront-identity';
 import { ToastProvider } from '@/lib/toast';
 import ClerkWrapper from '@/components/auth/ClerkWrapper';
 
@@ -20,16 +20,26 @@ const body = Instrument_Sans({
   display: 'swap',
 });
 
-export const metadata: Metadata = {
-  title: {
-    default: `${site.name} — ${site.description}`,
-    template: `%s · ${site.name}`,
-  },
-  description: site.description,
-  // `app/icon.svg` is picked up automatically for the tab icon; this adds the
-  // explicit /favicon.ico alias, which browsers request regardless.
-  icons: { icon: '/icon.svg', shortcut: '/icon.svg', apple: '/icon.svg' },
-};
+/**
+ * The tab title and the sentence search engines show.
+ *
+ * A function rather than a constant because the shop's own name is now
+ * editable from Settings, and a constant evaluated at build time would keep
+ * showing the old one until the next deployment.
+ */
+export async function generateMetadata(): Promise<Metadata> {
+  const identity = await cachedStorefrontIdentity();
+  return {
+    title: {
+      default: `${identity.name} — ${identity.description}`,
+      template: `%s · ${identity.name}`,
+    },
+    description: identity.description,
+    // `app/icon.svg` is picked up automatically for the tab icon; this adds the
+    // explicit /favicon.ico alias, which browsers request regardless.
+    icons: { icon: '/icon.svg', shortcut: '/icon.svg', apple: '/icon.svg' },
+  };
+}
 
 export const viewport: Viewport = {
   themeColor: '#0B0B0B',

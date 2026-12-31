@@ -216,7 +216,17 @@ export async function getOrderDetail(
       .select()
       .from(orderStatusHistory)
       .where(eq(orderStatusHistory.orderId, order.id))
-      .orderBy(orderStatusHistory.createdAt),
+      /*
+       * Oldest first, with the id breaking ties.
+       *
+       * `created_at` has millisecond resolution and two transitions written
+       * inside one transaction can share a value, which left the order of
+       * those rows up to the planner. The screen marks the LAST row as where
+       * the order is now, so an arbitrary tie-break there is a customer
+       * being told the wrong thing. The id is a uuidv7 — time-ordered by
+       * construction — so it decides consistently.
+       */
+      .orderBy(orderStatusHistory.createdAt, orderStatusHistory.id),
   ]);
 
   return {

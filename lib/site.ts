@@ -6,6 +6,19 @@
  * advertised free shipping, 30-day returns, 48-hour dispatch and two discount
  * codes that no part of the system could honour; the fix is that a claim now
  * has to be switched on deliberately, by someone who knows it is true.
+ *
+ * ── What `site`, `announcements` and `social` are now ──────────────────────
+ * Defaults, not the live values. They are read by
+ * `modules/platform/storefront-identity`, which serves whatever has been
+ * saved in Settings and falls back to these when nothing has — so the shop
+ * looks exactly like this until somebody deliberately edits it. Change these
+ * to change what a fresh installation says; change Settings to change what
+ * this shop says.
+ *
+ * `primaryNav` used to live here too: three links that nothing imported, left
+ * behind when the header began deriving its menu from the category tree. A
+ * list of navigation that no navigation reads is not a default, it is a
+ * second answer to a question that already has one, so it is gone.
  */
 
 export const site = {
@@ -45,13 +58,6 @@ export const features = {
   /** Wishlist is genuinely server-backed (`/api/v1/wishlist`). */
   wishlist: true,
 } as const;
-
-/** Nav is data, so the header and footer cannot drift apart. */
-export const primaryNav = [
-  { label: 'Home', href: '/' },
-  { label: 'New Arrivals', href: '/shop?sort=newest' },
-  { label: 'Shop All', href: '/shop' },
-] as const;
 
 /**
  * Bundle pricing tiers.

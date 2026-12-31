@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { Search } from 'lucide-react';
 import { money } from '@/lib/format';
+import { DELIVERY_WORDS, ORDER_STAGE, PAYMENT_WORDS, words } from '@/lib/admin-words';
 
 export type AdminOrderRow = {
   orderNumber: string;
@@ -19,23 +20,22 @@ export type AdminOrderRow = {
   createdAt: string;
 };
 
+/** Order administration. Read for support; writes need `ORDER_WRITE_ANY`. */
+
+/**
+ * The filter dropdowns.
+ *
+ * The empty string is "no filter" and needs its own wording; every other
+ * option is the shop's word for that enum value, from `lib/admin-words`.
+ * The lists are explicit rather than derived from the enum because a filter
+ * offers the states an operator actually searches by — `partially_shipped`
+ * has never occurred and would be a dead option.
+ */
 const ORDER_STATUSES = ['', 'pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled'];
 const PAYMENT_STATUSES = ['', 'unpaid', 'authorized', 'paid', 'refunded', 'failed'];
 
-/** Order administration. Read for support; writes need `ORDER_WRITE_ANY`. */
-/** Customer-facing names for the fulfilment enum. */
-const FULFILMENT_LABEL: Record<string, string> = {
-  paid: 'Paid',
-  processing: 'Processing',
-  ready_to_ship: 'Ready to ship',
-  shipped: 'Shipped',
-  in_transit: 'In transit',
-  out_for_delivery: 'Out for delivery',
-  delivered: 'Delivered',
-  cancelled: 'Cancelled',
-  rto: 'RTO',
-  returned: 'Returned',
-};
+const stageOption = (s: string) => (s === '' ? 'Any stage' : words(ORDER_STAGE, s));
+const paymentOption = (s: string) => (s === '' ? 'Paid or not' : words(PAYMENT_WORDS, s));
 
 export default function AdminOrdersView({
   orders,
@@ -65,8 +65,7 @@ export default function AdminOrdersView({
     <>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow">Operations</p>
-          <h1 className="mt-2 font-display text-[clamp(1.8rem,3.6vw,2.4rem)] font-semibold tracking-tight">
+          <h1 className="font-display text-[clamp(1.8rem,3.6vw,2.4rem)] font-semibold tracking-tight">
             Orders
           </h1>
           <p className="mt-2 text-[13px] text-ink-muted">
@@ -88,30 +87,30 @@ export default function AdminOrdersView({
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Order number or phone"
+            placeholder="Order number, phone or email"
             className="w-[250px] rounded-full border border-line bg-surface py-2.5 pl-10 pr-4 text-[13px] outline-none focus:border-forest"
           />
         </form>
 
         <select
-          aria-label="Order status"
+          aria-label="Filter by stage"
           value={filters.status}
           onChange={(e) => setParam('status', e.target.value || null)}
           className="rounded-full border border-line bg-surface px-4 py-2 text-[13px] outline-none focus:border-forest"
         >
           {ORDER_STATUSES.map((s) => (
-            <option key={s || 'all'} value={s}>{s === '' ? 'All statuses' : s}</option>
+            <option key={s || 'all'} value={s}>{stageOption(s)}</option>
           ))}
         </select>
 
         <select
-          aria-label="Payment status"
+          aria-label="Filter by payment"
           value={filters.paymentStatus}
           onChange={(e) => setParam('paymentStatus', e.target.value || null)}
           className="rounded-full border border-line bg-surface px-4 py-2 text-[13px] outline-none focus:border-forest"
         >
           {PAYMENT_STATUSES.map((s) => (
-            <option key={s || 'all'} value={s}>{s === '' ? 'All payments' : s}</option>
+            <option key={s || 'all'} value={s}>{paymentOption(s)}</option>
           ))}
         </select>
       </div>
@@ -123,9 +122,9 @@ export default function AdminOrdersView({
               <th className="px-4 py-3 font-medium">Order</th>
               <th className="px-4 py-3 font-medium">Placed</th>
               <th className="px-4 py-3 font-medium">Customer</th>
-              <th className="px-4 py-3 font-medium">Status</th>
+              <th className="px-4 py-3 font-medium">Stage</th>
               <th className="px-4 py-3 font-medium">Payment</th>
-              <th className="px-4 py-3 font-medium">Fulfilment</th>
+              <th className="px-4 py-3 font-medium">Delivery</th>
               <th className="px-4 py-3 text-right font-medium">Items</th>
               <th className="px-4 py-3 text-right font-medium">Total</th>
             </tr>
@@ -134,7 +133,7 @@ export default function AdminOrdersView({
             {orders.length === 0 && (
               <tr>
                 <td colSpan={8} className="px-4 py-16 text-center text-ink-muted">
-                  No orders match those filters.
+                  No orders match that search.
                 </td>
               </tr>
             )}
@@ -157,7 +156,9 @@ export default function AdminOrdersView({
                   {o.customerName ?? '—'}
                   {o.phone && <span className="ml-2 text-[12px] text-ink-muted">{o.phone}</span>}
                 </td>
-                <td className="px-4 py-3 capitalize">{o.status.replace(/_/g, ' ')}</td>
+                <td className="px-4 py-3">
+                  {words(ORDER_STAGE, o.status)}
+                </td>
                 <td className="px-4 py-3">
                   <span
                     className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
@@ -168,7 +169,7 @@ export default function AdminOrdersView({
                           : 'bg-clay/15 text-clay'
                     }`}
                   >
-                    {o.paymentStatus}
+                    {words(PAYMENT_WORDS, o.paymentStatus)}
                   </span>
                 </td>
                 {/* Separate column, deliberately. Payment and fulfilment
@@ -187,10 +188,12 @@ export default function AdminOrdersView({
                             : 'bg-ink/[0.06] text-ink'
                       }`}
                     >
-                      {FULFILMENT_LABEL[o.fulfillmentStatus] ?? o.fulfillmentStatus}
+                      {words(DELIVERY_WORDS, o.fulfillmentStatus)}
                     </span>
                   ) : (
-                    <span className="text-[12px] text-ink-muted">Not in shipping</span>
+                    // Deliberately not "none": a delivery only begins once the
+                    // money has arrived, and saying so is the explanation.
+                    <span className="text-[12px] text-ink-muted">Starts once paid</span>
                   )}
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums">{o.itemCount}</td>

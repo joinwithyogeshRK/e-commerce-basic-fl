@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Menu, Search, ShoppingBag, X } from 'lucide-react';
-import { announcements, site } from '@/lib/site';
+
 import { useCart } from '@/components/cart/CartProvider';
 import SearchOverlay from '@/components/chrome/SearchOverlay';
 import Wordmark from '@/components/chrome/Wordmark';
@@ -29,9 +29,13 @@ export type NavItem = {
  */
 export default function Header({
   nav,
+  identity,
   clerkEnabled = false,
 }: {
   nav: NavItem[];
+  /** The shop's own wording, read from Settings by the layout above. This is
+   *  a client component and must not query a database itself. */
+  identity: { name: string; wordmark: string; tagline: string; announcements: string[] };
   /** Whether Clerk has keys. Decided on the server; the header is a client
    *  component and must not read the environment itself. */
   clerkEnabled?: boolean;
@@ -45,11 +49,15 @@ export default function Header({
 
   // The announcement bar cycles. One line at a time, slowly — it is ambient,
   // not something a shopper should feel obliged to read.
+  // Depends on the count, not the array: the layout rebuilds the identity
+  // object on every render, so depending on the object itself would tear
+  // down and restart the timer continuously and the line would never change.
+  const lineCount = identity.announcements.length;
   useEffect(() => {
-    if (announcements.length < 2) return;
-    const id = setInterval(() => setLine((i) => (i + 1) % announcements.length), 5000);
+    if (lineCount < 2) return;
+    const id = setInterval(() => setLine((i) => (i + 1) % lineCount), 5000);
     return () => clearInterval(id);
-  }, []);
+  }, [lineCount]);
 
   // The announcement bar scrolls away; the nav row pins. Tracking this in
   // state (rather than `position: sticky` alone) is what lets the pinned row
@@ -85,7 +93,7 @@ export default function Header({
             key={line}
             className="font-sans text-[12px] uppercase tracking-label text-ink-dim animate-fade-up"
           >
-            {announcements[line] ?? site.tagline}
+            {identity.announcements[line] ?? identity.tagline}
           </p>
         </div>
       </div>
@@ -107,8 +115,8 @@ export default function Header({
             <Menu size={22} strokeWidth={1.75} />
           </button>
 
-          <Link href="/" className="shrink-0" aria-label={`${site.name} home`}>
-            <Wordmark className="h-6 w-auto text-ink-bright lg:h-7" />
+          <Link href="/" className="shrink-0" aria-label={`${identity.name} home`}>
+            <Wordmark text={identity.wordmark} className="h-6 w-auto text-ink-bright lg:h-7" />
           </Link>
 
           <nav className="hidden flex-1 items-center justify-center gap-5 lg:flex">
@@ -181,7 +189,7 @@ export default function Header({
           />
           <div className="absolute inset-y-0 left-0 flex w-[86%] max-w-sm flex-col border-r border-line bg-base animate-slide-in-right">
             <div className="flex h-16 items-center justify-between border-b border-line px-5">
-              <Wordmark className="h-5 w-auto text-ink-bright" />
+              <Wordmark text={identity.wordmark} className="h-5 w-auto text-ink-bright" />
               <button type="button" onClick={() => setMenu(false)} aria-label="Close menu" className="p-2 text-ink">
                 <X size={20} />
               </button>

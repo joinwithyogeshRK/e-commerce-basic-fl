@@ -7,6 +7,7 @@ import Header, { type NavItem } from '@/components/chrome/Header';
 import { getCategoryTree } from '@/modules/catalog/repository';
 import { isClerkConfigured } from '@/core/security/clerk-session';
 import Footer from '@/components/chrome/Footer';
+import { cachedStorefrontIdentity } from '@/modules/platform/storefront-identity';
 import CartDrawer from '@/components/cart/CartDrawer';
 import StickyCartBar from '@/components/cart/StickyCartBar';
 
@@ -83,7 +84,10 @@ const cachedPromo = unstable_cache(
 export default async function StorefrontLayout({ children }: { children: React.ReactNode }) {
   // Nothing renders unless a code is genuinely claimable right now, so the
   // bar cannot advertise something checkout would refuse.
-  const [promo] = await cachedPromo().catch(() => []);
+  const [[promo], identity] = await Promise.all([
+    cachedPromo().catch(() => []),
+    cachedStorefrontIdentity(),
+  ]);
 
   return (
     <SignInGate enabled={isClerkConfigured()}>
@@ -95,7 +99,11 @@ export default async function StorefrontLayout({ children }: { children: React.R
           endsAt={promo.endsAt ? promo.endsAt.toISOString() : null}
         />
       )}
-      <Header nav={await navigation()} clerkEnabled={isClerkConfigured()} />
+      <Header
+        nav={await navigation()}
+        identity={identity}
+        clerkEnabled={isClerkConfigured()}
+      />
       <main id="main" className="min-h-[60vh]">
         {children}
       </main>

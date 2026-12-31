@@ -1,14 +1,17 @@
 import type { Metadata } from 'next';
-import { site } from '@/lib/site';
+import { cachedStorefrontIdentity } from '@/modules/platform/storefront-identity';
 import { listHomeSections } from '@/modules/platform/home-sections';
 import HomeSections from '@/components/home/HomeSections';
 
-export const metadata: Metadata = {
-  // `absolute` opts out of the root layout's `%s · ATLASCO` template, which
-  // was appending the brand to a string that already began with it:
-  // "ATLASCO — Performance apparel… · ATLASCO".
-  title: { absolute: `${site.name} — ${site.description}` },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const identity = await cachedStorefrontIdentity();
+  return {
+    // `absolute` opts out of the root layout's `%s · ATLASCO` template, which
+    // was appending the brand to a string that already began with it:
+    // "ATLASCO — Performance apparel… · ATLASCO".
+    title: { absolute: `${identity.name} — ${identity.description}` },
+  };
+}
 
 export const dynamic = 'force-dynamic';
 

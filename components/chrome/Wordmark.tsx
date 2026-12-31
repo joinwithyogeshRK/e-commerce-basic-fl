@@ -1,5 +1,3 @@
-import { site } from '@/lib/site';
-
 /**
  * ATLASCO wordmark.
  *
@@ -8,12 +6,19 @@ import { site } from '@/lib/site';
  * caps. The shear angle (14°) is reused by the hero rules and the offer flags,
  * so the geometry reads as one family rather than a logo bolted onto a theme.
  */
-export default function Wordmark({ className = '' }: { className?: string }) {
+export default function Wordmark({
+  text,
+  className = '',
+}: {
+  /** The letters to draw. Comes from Settings via whichever page renders it. */
+  text: string;
+  className?: string;
+}) {
   return (
     <svg
       viewBox="0 0 196 28"
       role="img"
-      aria-label={site.name}
+      aria-label={text}
       className={className}
       fill="none"
     >
@@ -34,7 +39,7 @@ export default function Wordmark({ className = '' }: { className?: string }) {
           letterSpacing: '0.1em',
         }}
       >
-        {site.wordmark}
+        {text}
       </text>
     </svg>
   );

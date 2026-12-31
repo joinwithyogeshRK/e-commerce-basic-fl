@@ -235,17 +235,35 @@ export default function OrderDetailView({
 
           {/* The full log, under the tracker rather than instead of it. The
               tracker answers "where is it"; this answers "what happened and
-              when", which is the question you ask when something is wrong. */}
+              when", which is the question you ask when something is wrong.
+
+              Oldest at the top, newest at the bottom — `getOrderDetail`
+              orders by `created_at` ascending, and a log you read downwards
+              is a log you read forwards in time. The marker therefore belongs
+              on the LAST row, not the first. */}
           <h2 className="mt-12 font-display text-[19px] font-bold uppercase tracking-tight text-ink-bright">
             Activity
           </h2>
           <ol className="mt-5 border-l border-line-bright pl-5">
-            {order.history.map((h, i) => (
+            {order.history.map((h, i) => {
+              /*
+               * The amber dot marks where the order is NOW.
+               *
+               * It used to sit on `i === 0`, which assumed this list arrived
+               * newest-first. It does not. On a paid order that read
+               * "Awaiting payment" in amber with "Confirmed — payment
+               * captured" greyed out underneath, directly contradicting the
+               * tracker above it and the "paid" line in the summary beside
+               * it. A customer who had just been charged was being told,
+               * twice over, that their money had not arrived.
+               */
+              const isCurrent = i === order.history.length - 1;
+              return (
               <li key={i} className="relative pb-6 last:pb-0">
                 <span
                   aria-hidden
                   className={`absolute -left-[25px] top-[5px] h-2.5 w-2.5 rounded-full ring-4 ring-base ${
-                    i === 0 ? 'bg-amber' : 'bg-line-bright'
+                    isCurrent ? 'bg-amber' : 'bg-line-bright'
                   }`}
                 />
                 <p className="font-display text-[14px] font-bold uppercase tracking-[0.04em] text-ink-bright">
@@ -260,7 +278,8 @@ export default function OrderDetailView({
                   })}
                 </p>
               </li>
-            ))}
+              );
+            })}
           </ol>
         </div>
 

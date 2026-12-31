@@ -14,6 +14,12 @@ import { BUNDLE_OFFER_KEY, bundleOfferSchema } from '@/modules/platform/bundle-o
 import { readRazorpayConfig } from '@/modules/payments/razorpay';
 import { toNumericString } from '@/core/money';
 import SettingsView, { type SettingGroup } from '@/components/admin/SettingsView';
+import StorefrontIdentityForm from '@/components/admin/StorefrontIdentityForm';
+import {
+  DEFAULT_IDENTITY,
+  hasStoredIdentity,
+  readStorefrontIdentity,
+} from '@/modules/platform/storefront-identity';
 
 export const metadata: Metadata = { title: 'Settings' };
 export const dynamic = 'force-dynamic';
@@ -29,7 +35,7 @@ export const dynamic = 'force-dynamic';
 export default async function AdminSettingsPage() {
   await requirePermissionPage(PERMISSIONS.SETTINGS_WRITE, '/admin/settings');
 
-  const [policy, override, bundleRow] = await Promise.all([
+  const [policy, override, bundleRow, identity, identityCustomised] = await Promise.all([
     resolveCheckoutPolicy(),
     readCheckoutPolicyOverride(),
     // Read raw, not through `readBundleOffer` — that hides an offer which
@@ -40,6 +46,8 @@ export default async function AdminSettingsPage() {
       .from(storeSettings)
       .where(eq(storeSettings.key, BUNDLE_OFFER_KEY))
       .limit(1),
+    readStorefrontIdentity(),
+    hasStoredIdentity(),
   ]);
 
   const storedBundle = bundleRow[0] ? bundleOfferSchema.safeParse(bundleRow[0].value) : null;
@@ -222,6 +230,14 @@ export default async function AdminSettingsPage() {
 
   return (
     <div className="space-y-8">
+      {/* First, because it is the only thing on this page a non-technical
+          operator can change without consequences for what anybody is
+          charged. */}
+      <StorefrontIdentityForm
+        initial={identity}
+        defaults={DEFAULT_IDENTITY}
+        customised={identityCustomised}
+      />
       <CheckoutPolicyForm
         initial={override}
         fromEnvironment={override === null}

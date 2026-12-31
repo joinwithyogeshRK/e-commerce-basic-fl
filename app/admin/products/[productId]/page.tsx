@@ -5,14 +5,19 @@ import { requirePermissionPage } from '@/core/security/guards';
 import { PERMISSIONS } from '@/core/security/rbac';
 import { getDb } from '@/core/db/client';
 import { and, eq, isNull } from 'drizzle-orm';
+import { asc, desc } from 'drizzle-orm';
 import {
   collectionProducts,
   productCategories,
+  productImages,
   productVariants,
   products,
 } from '@/modules/catalog/schema';
 import CatalogProductForm from '@/components/admin/CatalogProductForm';
+import ProductImageManager from '@/components/admin/ProductImageManager';
 import { loadFormOptions } from '@/modules/catalog/admin-form-data';
+import { uploadAvailability } from '@/core/storage/image-store';
+import { can } from '@/core/security/rbac';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,14 +26,14 @@ export default async function EditProductPage({
 }: {
   params: Promise<{ productId: string }>;
 }) {
-  await requirePermissionPage(PERMISSIONS.PRODUCT_WRITE, '/admin/products');
+  const principal = await requirePermissionPage(PERMISSIONS.PRODUCT_WRITE, '/admin/products');
   const { productId } = await params;
 
   const db = getDb();
   const [product] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
   if (!product) notFound();
 
-  const [options, cats, cols, variantRows] = await Promise.all([
+  const [options, cats, cols, variantRows, images] = await Promise.all([
     loadFormOptions(),
     db
       .select({ categoryId: productCategories.categoryId, isPrimary: productCategories.isPrimary })
@@ -42,6 +47,19 @@ export default async function EditProductPage({
       .select({ id: productVariants.id })
       .from(productVariants)
       .where(and(eq(productVariants.productId, productId), isNull(productVariants.deletedAt))),
+    // Same ordering the storefront gallery uses, so what the admin sees here
+    // is the order a customer will see on the product page.
+    db
+      .select({
+        id: productImages.id,
+        url: productImages.url,
+        alt: productImages.alt,
+        isPrimary: productImages.isPrimary,
+        position: productImages.position,
+      })
+      .from(productImages)
+      .where(eq(productImages.productId, productId))
+      .orderBy(desc(productImages.isPrimary), asc(productImages.position), asc(productImages.id)),
   ]);
 
   return (
@@ -81,6 +99,13 @@ export default async function EditProductPage({
           status: product.status,
           variantCount: variantRows.length,
         }}
+      />
+
+      <ProductImageManager
+        productId={product.id}
+        images={images}
+        canWrite={can(principal, PERMISSIONS.MEDIA_WRITE)}
+        upload={uploadAvailability()}
       />
     </>
   );

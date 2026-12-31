@@ -1,0 +1,245 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { AppError } from '@/core/errors/app-error';
+
+/**
+ * Where an uploaded product photograph goes.
+ *
+ * ── Why there is a driver at all ───────────────────────────────────────────
+ * Until now there was no upload path of any kind: `product_images` stored a
+ * URL, and the only way to fill it was for somebody with database access to
+ * paste one in. That is not a thing the person running the shop can do, so
+ * in practice the catalogue's photography was whatever had been committed to
+ * `/public` — forty-five files, fixed at deploy time.
+ *
+ * ── Why bytes still do not go in Postgres ──────────────────────────────────
+ * The schema comment on `product_images` says image bytes in a relational
+ * database bloat every backup, defeat CDN caching and cannot be transformed
+ * on the fly, and that is still true. This stores the bytes somewhere a CDN
+ * can serve them and keeps the row as a reference.
+ *
+ * ── The two drivers ────────────────────────────────────────────────────────
+ * `blob`  — Vercel Blob, selected when BLOB_READ_WRITE_TOKEN is present.
+ *           This is the one that works in production.
+ * `disk`  — writes into `public/uploads` so the feature is usable on a
+ *           developer's machine with no account anywhere. It REFUSES to run
+ *           in production, because Vercel's filesystem is read-only and
+ *           ephemeral: a write would either fail outright or succeed and
+ *           then vanish on the next deployment, which is worse — the
+ *           catalogue would appear to work and then lose its photographs.
+ *
+ * With neither configured, `putImage` throws a message that says what to do,
+ * and the admin screen offers the URL field instead. Nothing silently
+ * pretends to have stored a file.
+ */
+
+export type StoredImage = {
+  url: string;
+  storageKey: string;
+  width: number | null;
+  height: number | null;
+  bytes: number;
+};
+
+/** What a browser may send. Anything else is refused before it is written. */
+const ACCEPTED: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/avif': 'avif',
+};
+
+/**
+ * Four megabytes.
+ *
+ * A product photograph straight off a phone is one to three; anything much
+ * larger is an unprocessed original that would be slow for every customer
+ * who loads the page. The limit is enforced here rather than only in the
+ * browser, because the browser is not a place security decisions are made.
+ */
+export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+export function acceptedMimeTypes(): string[] {
+  return Object.keys(ACCEPTED);
+}
+
+export type UploadDriver = 'blob' | 'disk' | 'none';
+
+export function uploadDriver(): UploadDriver {
+  if (process.env.BLOB_READ_WRITE_TOKEN) return 'blob';
+  if (process.env.NODE_ENV !== 'production') return 'disk';
+  return 'none';
+}
+
+export function isUploadConfigured(): boolean {
+  return uploadDriver() !== 'none';
+}
+
+/**
+ * Explains the current state in a sentence an operator can act on.
+ * Returned to the admin screen so it can say why the upload box is missing.
+ */
+export function uploadAvailability(): { ok: boolean; reason: string } {
+  switch (uploadDriver()) {
+    case 'blob':
+      return { ok: true, reason: 'Photographs are stored on Vercel Blob.' };
+    case 'disk':
+      return {
+        ok: true,
+        reason:
+          'Photographs are being saved to this machine’s public/uploads folder. ' +
+          'That works for development only — set BLOB_READ_WRITE_TOKEN before deploying.',
+      };
+    default:
+      return {
+        ok: false,
+        reason:
+          'Uploading is not set up yet, so photographs have to be added by pasting ' +
+          'a web address. Connect a Vercel Blob store to this project to turn ' +
+          'uploading on.',
+      };
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ *  Dimensions
+ * ------------------------------------------------------------------ */
+
+/**
+ * Width and height, read from the file's own header.
+ *
+ * Done by hand rather than with an image library because all that is wanted
+ * is two integers, and the alternative is a decoder — native bindings, a
+ * build step and a megabyte of dependency — to read bytes that sit at a
+ * fixed offset in every one of these formats. Returns nulls rather than
+ * throwing: a photograph whose header this does not understand is still a
+ * perfectly good photograph, and the column is nullable for that reason.
+ */
+export function readDimensions(bytes: Uint8Array): { width: number | null; height: number | null } {
+  const none = { width: null, height: null };
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  try {
+    // PNG: an IHDR chunk at a fixed offset carries both as big-endian 32s.
+    if (bytes.length > 24 && bytes[0] === 0x89 && bytes[1] === 0x50) {
+      return { width: view.getUint32(16), height: view.getUint32(20) };
+    }
+
+    // JPEG: walk the marker chain to the start-of-frame, which holds them.
+    if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+      let offset = 2;
+      while (offset + 9 < bytes.length) {
+        if (bytes[offset] !== 0xff) {
+          offset += 1;
+          continue;
+        }
+        const marker = bytes[offset + 1];
+        // SOF0..SOF15, excluding the four that are not frame headers.
+        const isFrame =
+          marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+        if (isFrame) {
+          return { height: view.getUint16(offset + 5), width: view.getUint16(offset + 7) };
+        }
+        offset += 2 + view.getUint16(offset + 2);
+      }
+      return none;
+    }
+
+    // WebP: RIFF container, and the dimensions sit differently in each of
+    // its three sub-formats.
+    if (bytes.length > 30 && String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF') {
+      const kind = String.fromCharCode(...bytes.slice(12, 16));
+      if (kind === 'VP8 ') {
+        return {
+          width: view.getUint16(26, true) & 0x3fff,
+          height: view.getUint16(28, true) & 0x3fff,
+        };
+      }
+      if (kind === 'VP8L') {
+        const bits = view.getUint32(21, true);
+        return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+      }
+      if (kind === 'VP8X') {
+        const w = bytes[24] | (bytes[25] << 8) | (bytes[26] << 16);
+        const h = bytes[27] | (bytes[28] << 8) | (bytes[29] << 16);
+        return { width: w + 1, height: h + 1 };
+      }
+    }
+  } catch {
+    // A truncated or malformed header is not worth a 500; the row stores
+    // nulls and the image still displays at its natural size.
+    return none;
+  }
+
+  return none;
+}
+
+/* ------------------------------------------------------------------ *
+ *  Writing
+ * ------------------------------------------------------------------ */
+
+/**
+ * Validates and stores one photograph.
+ *
+ * The content type is taken from the bytes' declared type and checked
+ * against the allow-list; the extension is derived from that type and never
+ * from the uploaded filename, so a file called `shoe.jpg.html` cannot decide
+ * what it is served as.
+ */
+export async function putImage(
+  bytes: Uint8Array,
+  contentType: string,
+  productId: string
+): Promise<StoredImage> {
+  const extension = ACCEPTED[contentType];
+  if (!extension) {
+    throw AppError.validation(
+      `That file is a ${contentType || 'unknown type'}. Product photographs must be a JPEG, PNG, WebP or AVIF.`
+    );
+  }
+  if (bytes.byteLength === 0) {
+    throw AppError.validation('That file is empty.');
+  }
+  if (bytes.byteLength > MAX_UPLOAD_BYTES) {
+    throw AppError.validation(
+      `That photograph is ${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB. The limit is ${MAX_UPLOAD_BYTES / 1024 / 1024} MB — please use a smaller one.`
+    );
+  }
+
+  // The key is ours, not the uploader's. A name chosen by whoever uploaded
+  // the file is a path, and a path is something to be traversed.
+  const storageKey = `products/${productId}/${randomUUID()}.${extension}`;
+  const { width, height } = readDimensions(bytes);
+
+  const driver = uploadDriver();
+
+  if (driver === 'blob') {
+    const { put } = await import('@vercel/blob');
+    const result = await put(storageKey, Buffer.from(bytes), {
+      access: 'public',
+      contentType,
+      // The key already contains a UUID, so a second random suffix would only
+      // make the URL harder to match back to the row that stores it.
+      addRandomSuffix: false,
+      token: process.env.BLOB_READ_WRITE_TOKEN,
+    });
+    return { url: result.url, storageKey, width, height, bytes: bytes.byteLength };
+  }
+
+  if (driver === 'disk') {
+    const directory = path.join(process.cwd(), 'public', 'uploads', 'products', productId);
+    await mkdir(directory, { recursive: true });
+    const filename = storageKey.split('/').pop() as string;
+    await writeFile(path.join(directory, filename), bytes);
+    return {
+      url: `/uploads/products/${productId}/${filename}`,
+      storageKey,
+      width,
+      height,
+      bytes: bytes.byteLength,
+    };
+  }
+
+  throw AppError.validation(uploadAvailability().reason);
+}

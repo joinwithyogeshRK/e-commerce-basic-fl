@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Check, ClipboardCopy, Package, Truck } from 'lucide-react';
 import { api } from '@/lib/api';
+import { DELIVERY_WORDS, words } from '@/lib/admin-words';
 
 /**
  * Manual Shiprocket fulfilment, from the admin's side.
@@ -64,18 +65,6 @@ export type ShipmentFacts = {
   items: { title: string; sku: string; quantity: number }[];
 };
 
-const LABEL: Record<string, string> = {
-  paid: 'Paid',
-  processing: 'Processing',
-  ready_to_ship: 'Ready to ship',
-  shipped: 'Shipped',
-  in_transit: 'In transit',
-  out_for_delivery: 'Out for delivery',
-  delivered: 'Delivered',
-  cancelled: 'Cancelled',
-  rto: 'RTO',
-  returned: 'Returned',
-};
 
 function Copy({ value, label }: { value: string; label: string }) {
   const [done, setDone] = useState(false);
@@ -222,7 +211,7 @@ export default function FulfillmentPanel({
           <Package size={16} className="text-ink-muted" /> Fulfilment
         </h2>
         <span className="rounded-full bg-ink/[0.06] px-3 py-1 text-[12px] font-medium">
-          {data.status ? (LABEL[data.status] ?? data.status) : 'Not started'}
+          {data.status ? words(DELIVERY_WORDS, data.status) : 'Not started'}
         </span>
         {orderStatus === 'cancelled' && (
           <span className="rounded-full bg-clay/15 px-3 py-1 text-[12px] text-clay">
@@ -376,7 +365,7 @@ export default function FulfillmentPanel({
                 <option value="">Choose…</option>
                 {data.nextStatuses.map((v) => (
                   <option key={v} value={v}>
-                    {LABEL[v] ?? v}
+                    {words(DELIVERY_WORDS, v)}
                   </option>
                 ))}
               </select>
@@ -416,8 +405,8 @@ export default function FulfillmentPanel({
                 <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-ink-muted" />
                 <div>
                   <p>
-                    {e.fromStatus ? `${LABEL[e.fromStatus] ?? e.fromStatus} → ` : ''}
-                    <span className="font-medium">{LABEL[e.toStatus] ?? e.toStatus}</span>
+                    {e.fromStatus ? `${words(DELIVERY_WORDS, e.fromStatus)} → ` : ''}
+                    <span className="font-medium">{words(DELIVERY_WORDS, e.toStatus)}</span>
                   </p>
                   {e.note && <p className="text-[12.5px] text-ink-muted">{e.note}</p>}
                   <p className="text-[11.5px] text-ink-muted">

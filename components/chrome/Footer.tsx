@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
-import { footerLinks, site, social } from '@/lib/site';
+import { footerLinks } from '@/lib/site';
+import { cachedStorefrontIdentity } from '@/modules/platform/storefront-identity';
 import Wordmark from '@/components/chrome/Wordmark';
 
 /**
@@ -12,16 +13,20 @@ import Wordmark from '@/components/chrome/Wordmark';
  * ships when its destination does, and the policy column appears when the
  * business has written the policies — see docs/REBUILD.md.
  */
-export default function Footer() {
+export default async function Footer() {
   const year = new Date().getFullYear();
+  // The name, the sentence and the social accounts are the shop's own and
+  // are edited in Settings; the column links are routes this application
+  // either has or does not, which is not an operator's decision.
+  const { name, wordmark, description, social } = await cachedStorefrontIdentity();
 
   return (
     <footer className="border-t border-line bg-black">
       <div className="shell grid gap-12 py-16 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr] lg:gap-16 lg:py-20">
         <div>
-          <Wordmark className="h-7 w-auto text-ink-bright" />
+          <Wordmark text={wordmark} className="h-7 w-auto text-ink-bright" />
           <p className="mt-6 max-w-sm font-sans text-[13.5px] leading-relaxed text-ink-dim">
-            {site.description}
+            {description}
           </p>
           {social.length > 0 && (
             <ul className="mt-7 flex flex-wrap gap-2.5">
@@ -83,14 +88,14 @@ export default function Footer() {
           is hidden from assistive tech; the real name is in the nav above. */}
       <div aria-hidden className="overflow-hidden px-4">
         <p className="select-none text-center font-display text-[18vw] font-bold leading-[0.78] tracking-[-0.02em] text-ink-bright/[0.07]">
-          {site.wordmark}
+          {wordmark}
         </p>
       </div>
 
       <div className="rule">
         <div className="shell flex flex-col items-center justify-between gap-2 py-6 sm:flex-row">
           <p className="font-sans text-[12px] text-ink-faint">
-            © {year} {site.name}
+            © {year} {name}
           </p>
           <p className="font-sans text-[12px] text-ink-faint">All prices as shown at checkout.</p>
         </div>

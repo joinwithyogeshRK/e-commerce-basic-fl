@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { AlertTriangle, Lock } from 'lucide-react';
 import { money } from '@/lib/format';
+import { ORDER_STAGE, PAYMENT_WORDS, words } from '@/lib/admin-words';
 import { useMisc } from '@/lib/toast';
 
 /**
@@ -108,9 +109,9 @@ export default function AdminOrderDetailView({ order, reservation, canWrite }: P
               ? new Date(order.placedAt).toLocaleString('en-IN')
               : 'Not yet placed'}
             {' · '}
-            <span className="capitalize">{order.status.replace(/_/g, ' ')}</span>
-            {' · payment '}
-            {order.paymentStatus}
+            <span>{words(ORDER_STAGE, order.status)}</span>
+            {' · '}
+            {words(PAYMENT_WORDS, order.paymentStatus)}
           </p>
         </div>
       </header>
@@ -221,23 +222,25 @@ export default function AdminOrderDetailView({ order, reservation, canWrite }: P
 
           {canWrite && (
             <div className="rounded-2xl border border-line bg-surface p-5">
-              <h2 className="text-[15px] font-medium">Update status</h2>
+              <h2 className="text-[15px] font-medium">Move this order on</h2>
 
               {options.length === 0 ? (
                 <p className="mt-2 text-[12.5px] text-ink-muted">
-                  No further transitions are available from {order.status}.
+                  Nothing more can be changed here — this order is
+                  {' '}
+                  {words(ORDER_STAGE, order.status).toLowerCase()}.
                 </p>
               ) : (
                 <>
                   <select
-                    aria-label="New status"
+                    aria-label="Move this order to"
                     value={toStatus}
                     onChange={(e) => setToStatus(e.target.value)}
                     className="mt-3 w-full rounded-xl border border-line bg-paper px-3.5 py-2.5 text-[13.5px] outline-none focus:border-forest"
                   >
                     <option value="">Choose…</option>
                     {options.map((s) => (
-                      <option key={s} value={s}>{s}</option>
+                      <option key={s} value={s}>{words(ORDER_STAGE, s)}</option>
                     ))}
                   </select>
 

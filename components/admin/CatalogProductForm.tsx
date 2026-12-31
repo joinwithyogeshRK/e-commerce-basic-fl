@@ -191,9 +191,23 @@ export default function CatalogProductForm({
         if (!created) return;
       }
 
-      toast(mode === 'create' ? 'Product created as a draft' : 'Product updated');
+      /*
+       * A new product goes to its own page, not back to the list.
+       *
+       * Photographs can only be attached to a product that exists, so the
+       * step immediately after creating one is always "now add the
+       * pictures". Returning to the list made that a thing the operator had
+       * to know to go and do, and a product with no photograph renders as a
+       * blank card in the shop.
+       */
+      const createdId = mode === 'create' ? payload?.data?.id : draft.id;
+      toast(
+        mode === 'create'
+          ? 'Saved as a draft. Add its photographs below.'
+          : 'Product updated'
+      );
       startTransition(() => {
-        router.push('/admin/products');
+        router.push(mode === 'create' && createdId ? `/admin/products/${createdId}` : '/admin/products');
         router.refresh();
       });
     } catch {

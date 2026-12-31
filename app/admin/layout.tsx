@@ -59,21 +59,48 @@ export default async function AdminLayout({ children }: { children: React.ReactN
  * gains a stricter `requirePermissionPage` and is not updated here starts
  * offering a link that 403s, which is the bug this table exists to prevent.
  */
+/**
+ * Where an administrator can go, grouped by when they would go there.
+ *
+ * ── Why the grouping changed ───────────────────────────────────────────────
+ * The previous order followed the database — Orders, Inventory, Returns,
+ * Products, Categories, Brands, Reviews, and so on, fourteen links of equal
+ * weight in one scrolling row. Someone who runs the shop rather than built
+ * it has to read all fourteen to find the one they want, every time.
+ *
+ * They are now grouped by how often the work happens: the things done daily
+ * first, the catalogue next, marketing after that, and the setup screens
+ * last — the ones opened once a month, or when something has gone wrong.
+ *
+ * ── Why the labels changed ─────────────────────────────────────────────────
+ * "Inventory" is a word from the schema; "Stock" is the word a shopkeeper
+ * uses. "Audit" is a log; "Activity" is what it contains. "Promotions" is
+ * ambiguous between a discount and a campaign, and this screen manages
+ * discount codes, so it says so. Nothing moved, nothing was removed — the
+ * same fourteen destinations, named the way the person using them thinks.
+ */
 const DESTINATIONS: (AdminNavItem & { permission: string })[] = [
-  { href: '/admin', label: 'Overview', group: 'Operations', permission: PERMISSIONS.ORDER_READ_ANY },
-  { href: '/admin/orders', label: 'Orders', group: 'Operations', permission: PERMISSIONS.ORDER_READ_ANY },
-  { href: '/admin/inventory', label: 'Inventory', group: 'Operations', permission: PERMISSIONS.INVENTORY_READ },
-  { href: '/admin/returns', label: 'Returns', group: 'Operations', permission: PERMISSIONS.RETURN_MANAGE_ANY },
-  { href: '/admin/products', label: 'Products', group: 'Catalogue', permission: PERMISSIONS.PRODUCT_READ_ANY },
-  { href: '/admin/categories', label: 'Categories', group: 'Catalogue', permission: PERMISSIONS.CATEGORY_WRITE },
-  { href: '/admin/brands', label: 'Brands', group: 'Catalogue', permission: PERMISSIONS.BRAND_WRITE },
-  { href: '/admin/reviews', label: 'Reviews', group: 'Catalogue', permission: PERMISSIONS.REVIEW_MODERATE },
-  { href: '/admin/home', label: 'Home page', group: 'Growth', permission: PERMISSIONS.SETTINGS_WRITE },
-  { href: '/admin/promotions', label: 'Promotions', group: 'Growth', permission: PERMISSIONS.PROMOTION_WRITE },
-  { href: '/admin/reports', label: 'Reports', group: 'Growth', permission: PERMISSIONS.REPORT_READ },
-  { href: '/admin/users', label: 'Users', group: 'Administration', permission: PERMISSIONS.USER_READ_ANY },
-  { href: '/admin/audit-logs', label: 'Audit', group: 'Administration', permission: PERMISSIONS.AUDIT_READ },
-  { href: '/admin/settings', label: 'Settings', group: 'Administration', permission: PERMISSIONS.SETTINGS_WRITE },
+  // Every day.
+  { href: '/admin', label: 'Today', group: 'Every day', permission: PERMISSIONS.ORDER_READ_ANY },
+  { href: '/admin/orders', label: 'Orders', group: 'Every day', permission: PERMISSIONS.ORDER_READ_ANY },
+  { href: '/admin/inventory', label: 'Stock', group: 'Every day', permission: PERMISSIONS.INVENTORY_READ },
+  { href: '/admin/returns', label: 'Returns', group: 'Every day', permission: PERMISSIONS.RETURN_MANAGE_ANY },
+
+  // What you sell.
+  { href: '/admin/products', label: 'Products', group: 'What you sell', permission: PERMISSIONS.PRODUCT_READ_ANY },
+  { href: '/admin/categories', label: 'Categories', group: 'What you sell', permission: PERMISSIONS.CATEGORY_WRITE },
+  { href: '/admin/brands', label: 'Brands', group: 'What you sell', permission: PERMISSIONS.BRAND_WRITE },
+  { href: '/admin/reviews', label: 'Reviews', group: 'What you sell', permission: PERMISSIONS.REVIEW_MODERATE },
+
+  // Bringing people in.
+  { href: '/admin/home', label: 'Home page', group: 'Marketing', permission: PERMISSIONS.SETTINGS_WRITE },
+  { href: '/admin/promotions', label: 'Discount codes', group: 'Marketing', permission: PERMISSIONS.PROMOTION_WRITE },
+  { href: '/admin/reports', label: 'Reports', group: 'Marketing', permission: PERMISSIONS.REPORT_READ },
+
+  // Rarely, or when something is wrong.
+  { href: '/admin/settings', label: 'Settings', group: 'Setup', permission: PERMISSIONS.SETTINGS_WRITE },
+  { href: '/admin/users', label: 'Staff & customers', group: 'Setup', permission: PERMISSIONS.USER_READ_ANY },
+  { href: '/admin/audit-logs', label: 'Activity log', group: 'Setup', permission: PERMISSIONS.AUDIT_READ },
 ];
 
 function navFor(permissions: Set<string>): AdminNavItem[] {

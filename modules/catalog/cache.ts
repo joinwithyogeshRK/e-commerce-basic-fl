@@ -68,7 +68,7 @@ export function invalidateCollection(slug?: string | null): void {
  * or a test. Invalidation failing must not roll back a write that already
  * committed, so the error is logged and swallowed.
  */
-function safeRevalidate(tag: string): void {
+export function safeRevalidate(tag: string): void {
   try {
     revalidateTag(tag);
   } catch (e) {

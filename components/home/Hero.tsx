@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
-import { site } from '@/lib/site';
+import { cachedStorefrontIdentity } from '@/modules/platform/storefront-identity';
 
 /**
  * Opening statement.
@@ -12,7 +12,7 @@ import { site } from '@/lib/site';
  *
  * The red full stop is the one place red appears without a price behind it.
  */
-export default function Hero({
+export default async function Hero({
   eyebrow,
   headlineLead,
   headlineAccent,
@@ -31,6 +31,10 @@ export default function Hero({
   ctaLabel?: string;
   ctaHref?: string;
 }) {
+  // Only read when the band has not been given its own eyebrow — the usual
+  // case, where the shop's own name is the right thing to show.
+  const shopName = eyebrow ? null : (await cachedStorefrontIdentity()).name;
+
   return (
     <section className="relative isolate overflow-hidden border-b border-line-soft bg-black">
       {/* Two swells rather than one, offset and different sizes, so the
@@ -47,7 +51,7 @@ export default function Hero({
 
       <div className="above-bloom shell flex min-h-[420px] flex-col items-center justify-center py-20 text-center lg:min-h-[460px]">
         <p className="mb-6 font-sans text-[12px] uppercase tracking-wide3 text-ink-dim">
-          {eyebrow ?? site.name}
+          {eyebrow ?? shopName}
         </p>
 
         <h1 className="font-display text-[clamp(2.75rem,9vw,5.6rem)] font-bold uppercase leading-[0.95] tracking-[0.015em] text-white">

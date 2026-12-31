@@ -12,3 +12,8 @@ next-env.d.ts
 # Local database volume / test artefacts
 .vitest-cache
 .neon
+
+# Locally uploaded product photographs (the disk driver in
+# core/storage/image-store.ts). Never part of the repository: these are
+# shop content, and in production they live in Blob storage instead.
+/public/uploads
