@@ -5,6 +5,7 @@ import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { Plus, Trash2 } from 'lucide-react';
 import { useMisc } from '@/lib/toast';
+import StagedImages, { type StagedImage } from '@/components/admin/StagedImages';
 
 /**
  * Product create / edit form.
@@ -73,11 +74,14 @@ export default function CatalogProductForm({
   categories,
   collections,
   mode,
+  upload = { ok: false, reason: 'Uploading is not set up yet.' },
 }: {
   initial: ProductDraft;
   categories: CategoryOption[];
   collections: CollectionOption[];
   mode: 'create' | 'edit';
+  /** Whether this deployment can store an uploaded file. Create mode only. */
+  upload?: { ok: boolean; reason: string };
 }) {
   const router = useRouter();
   const { toast } = useMisc();
@@ -96,6 +100,9 @@ export default function CatalogProductForm({
    * `ensureDefaultVariant`, which creates one genuine variant with a real SKU.
    * The price is typed, never derived: a scarf's price is a business fact.
    */
+  /** Photographs chosen before the product exists. Create mode only. */
+  const [staged, setStaged] = useState<StagedImage[]>([]);
+
   const [noOptions, setNoOptions] = useState(
     mode === 'edit' && (initial.variantCount ?? 0) === 0
   );
@@ -191,20 +198,44 @@ export default function CatalogProductForm({
         if (!created) return;
       }
 
-      /*
-       * A new product goes to its own page, not back to the list.
-       *
-       * Photographs can only be attached to a product that exists, so the
-       * step immediately after creating one is always "now add the
-       * pictures". Returning to the list made that a thing the operator had
-       * to know to go and do, and a product with no photograph renders as a
-       * blank card in the shop.
-       */
       const createdId = mode === 'create' ? payload?.data?.id : draft.id;
+
+      /*
+       * Now the product has an id, the staged photographs have somewhere to
+       * go. Uploaded one at a time: each upload ends in a transaction that
+       * may promote the first to main, and firing them together makes which
+       * one wins a race rather than the order they were chosen in.
+       *
+       * A failure here does NOT discard the product — it exists and is
+       * saved. The operator is told which photograph did not make it and
+       * lands on the screen where they can try again.
+       */
+      let imageFailures = 0;
+      if (mode === 'create' && createdId && staged.length > 0) {
+        for (const image of staged) {
+          const form = new FormData();
+          form.append('file', image.file);
+          const res = await fetch(`/api/v1/admin/products/${createdId}/images/upload`, {
+            method: 'POST',
+            body: form,
+            credentials: 'same-origin',
+          });
+          if (!res.ok) imageFailures += 1;
+        }
+      }
+
+      /*
+       * A new product goes to its own page, not back to the list — that is
+       * where its photographs, stock and variants are managed.
+       */
       toast(
-        mode === 'create'
-          ? 'Saved as a draft. Add its photographs below.'
-          : 'Product updated'
+        mode !== 'create'
+          ? 'Product updated'
+          : imageFailures > 0
+            ? `Saved as a draft. ${imageFailures} photograph${imageFailures === 1 ? '' : 's'} did not upload — try again below.`
+            : staged.length > 0
+              ? `Saved as a draft with ${staged.length} photograph${staged.length === 1 ? '' : 's'}.`
+              : 'Saved as a draft. Add its photographs below.'
       );
       startTransition(() => {
         router.push(mode === 'create' && createdId ? `/admin/products/${createdId}` : '/admin/products');
@@ -512,6 +543,17 @@ export default function CatalogProductForm({
             )
           )}
         </Section>
+      )}
+
+      {/* Create only: on edit the real manager renders below the form, with
+          reordering, colour pinning and deletion against images that exist. */}
+      {mode === 'create' && (
+        <StagedImages
+          staged={staged}
+          onChange={setStaged}
+          upload={upload}
+          disabled={saving}
+        />
       )}
 
       <Section title="Search engine listing">

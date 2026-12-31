@@ -31,6 +31,30 @@ import { LogOut, Menu, Store, X } from 'lucide-react';
 
 export type AdminNavItem = { href: string; label: string; group: string };
 
+/** Least to most privileged, for picking the one role worth showing. */
+const ROLE_ORDER = ['customer', 'support', 'catalog_manager', 'admin', 'super_admin'];
+
+/**
+ * The part of an identity worth reading at a glance.
+ *
+ * An email is mostly domain, and the domain is the same for everyone here;
+ * a masked phone number is already short. Both keep their full value in the
+ * element's `title`.
+ */
+function shortIdentity(identity: string): string {
+  const at = identity.indexOf('@');
+  return at > 0 ? identity.slice(0, at) : identity;
+}
+
+/** Up to two letters for the avatar — initials from a name, else a prefix. */
+function initialsOf(identity: string): string {
+  const name = shortIdentity(identity).replace(/[^a-zA-Z0-9]+/g, ' ').trim();
+  if (!name) return '?';
+  const parts = name.split(' ').filter(Boolean);
+  if (parts.length > 1) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return name.slice(0, 2).toUpperCase();
+}
+
 export default function AdminShell({
   children,
   nav,
@@ -71,6 +95,18 @@ export default function AdminShell({
   }
 
   const current = nav.find((n) => isActive(n.href));
+
+  /*
+   * One role, not all of them.
+   *
+   * Every staff account also holds `customer`, so listing every role spends
+   * the most space on the least information. The privileged one is the one
+   * that explains what this person can do.
+   */
+  const topRole =
+    [...roles].sort(
+      (a, b) => ROLE_ORDER.indexOf(b) - ROLE_ORDER.indexOf(a)
+    )[0] ?? null;
 
   const sidebar = (
     <nav aria-label="Admin sections" className="flex flex-col gap-6 pb-10">
@@ -127,9 +163,36 @@ export default function AdminShell({
           </div>
 
           <div className="flex min-w-0 shrink items-center justify-end gap-2">
-            <span className="hidden min-w-0 truncate text-[12px] text-ink-muted md:inline">
-              {identity}
-              {roles.length > 0 && <span className="ml-1.5">· {roles.join(', ')}</span>}
+            {/*
+              Who is signed in, as a badge rather than a sentence.
+
+              It used to print the whole identity and every role inline —
+              "joinwithyogesh17@gmail.com · customer, super_admin" — which is
+              fifty characters of the least useful text on the page, sitting
+              where the eye lands first and crowding the two controls that
+              actually do something. An operator knows who they are; what
+              they occasionally need is confirmation, which a hover gives.
+            */}
+            <span
+              title={roles.length > 0 ? `${identity} · ${roles.join(', ')}` : identity}
+              className="hidden min-w-0 items-center gap-2 pr-1 md:flex"
+            >
+              <span
+                aria-hidden
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink/10 font-sans text-[11px] font-semibold uppercase text-ink-bright"
+              >
+                {initialsOf(identity)}
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-[12.5px] leading-tight text-ink">
+                  {shortIdentity(identity)}
+                </span>
+                {topRole && (
+                  <span className="block text-[10.5px] uppercase tracking-label text-ink-faint">
+                    {topRole.replace(/_/g, ' ')}
+                  </span>
+                )}
+              </span>
             </span>
             <Link href="/" className="btn-ghost btn-sm shrink-0">
               <Store size={14} /> <span className="hidden sm:inline">Storefront</span>

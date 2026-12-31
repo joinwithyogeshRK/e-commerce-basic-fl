@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '@/core/errors/app-error';
+import { MAX_UPLOAD_BYTES_CLIENT } from '@/lib/upload-limits';
 
 /**
  * Where an uploaded product photograph goes.
@@ -58,7 +59,7 @@ const ACCEPTED: Record<string, string> = {
  * who loads the page. The limit is enforced here rather than only in the
  * browser, because the browser is not a place security decisions are made.
  */
-export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = MAX_UPLOAD_BYTES_CLIENT;
 
 export function acceptedMimeTypes(): string[] {
   return Object.keys(ACCEPTED);

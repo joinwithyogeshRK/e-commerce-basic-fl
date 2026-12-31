@@ -1042,7 +1042,7 @@ export async function addProductImage(
 export async function updateProductImage(
   productId: string,
   imageId: string,
-  input: { alt?: string | null; isPrimary?: boolean },
+  input: { alt?: string | null; isPrimary?: boolean; variantId?: string | null },
   actor: Actor
 ) {
   return withTransaction(
@@ -1063,6 +1063,34 @@ export async function updateProductImage(
 
       const changes: Record<string, unknown> = {};
       if (input.alt !== undefined) changes.alt = input.alt ?? null;
+
+      if (input.variantId !== undefined) {
+        /*
+         * A photograph belongs to a colour, and the column holds a variant.
+         *
+         * A garment in five sizes has five variant rows per colour, so the
+         * storefront matches imagery by the swatch value rather than by the
+         * exact row (`toSelectableVariants`). Any variant of the right
+         * colour is therefore a correct anchor — but it must belong to THIS
+         * product, or the gallery would key off a row the page never loads.
+         */
+        if (input.variantId) {
+          const [owned] = await tx
+            .select({ id: productVariants.id })
+            .from(productVariants)
+            .where(
+              and(
+                eq(productVariants.id, input.variantId),
+                eq(productVariants.productId, productId)
+              )
+            )
+            .limit(1);
+          if (!owned) {
+            throw AppError.validation('That colour does not belong to this product.');
+          }
+        }
+        changes.variantId = input.variantId ?? null;
+      }
       // Demoting the only main photograph would leave the product without
       // one, so this promotes and never demotes. To change which is main,
       // promote a different image.

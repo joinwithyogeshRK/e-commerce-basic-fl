@@ -261,6 +261,14 @@ export const createImageSchema = z.object({
 export const updateImageSchema = z.object({
   alt: z.string().trim().max(300).nullish(),
   isPrimary: z.literal(true).optional(),
+  /**
+   * Which variant this photograph belongs to, or null for the whole product.
+   *
+   * In practice it belongs to a COLOUR — see `updateProductImage` — but the
+   * column points at one variant row, so the screen sends the id of a
+   * variant in that colour and the storefront reads it back by colour.
+   */
+  variantId: uuidSchema.nullish(),
 });
 
 export const reorderImagesSchema = z.object({

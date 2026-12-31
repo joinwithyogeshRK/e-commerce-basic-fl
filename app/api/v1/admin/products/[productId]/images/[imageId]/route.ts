@@ -36,6 +36,11 @@ export const PATCH = route<UpdateImageInput, undefined, Params>(
   async ({ body, params, principal }) => {
     const image = await updateProductImage(params.productId, params.imageId, body, principal);
     invalidateProduct();
-    return { id: image.id, alt: image.alt, isPrimary: image.isPrimary };
+    return {
+      id: image.id,
+      alt: image.alt,
+      isPrimary: image.isPrimary,
+      variantId: image.variantId,
+    };
   }
 );

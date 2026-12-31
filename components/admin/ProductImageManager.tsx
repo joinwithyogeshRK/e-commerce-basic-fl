@@ -37,16 +37,31 @@ export type ManagedImage = {
   alt: string | null;
   isPrimary: boolean;
   position: number;
+  /** The variant this photograph is pinned to, if any. */
+  variantId: string | null;
 };
+
+/**
+ * A colour this product comes in, and one variant that wears it.
+ *
+ * The image column points at a single variant, but a garment in five sizes
+ * has five rows per colour and the storefront matches imagery by the colour
+ * value rather than the exact row. So the screen offers colours, and sends
+ * whichever variant id carries that colour.
+ */
+export type ColourOption = { value: string; variantId: string; hex: string | null };
 
 export default function ProductImageManager({
   productId,
   images,
+  colours,
   canWrite,
   upload,
 }: {
   productId: string;
   images: ManagedImage[];
+  /** Empty for a product that does not vary by colour. */
+  colours: ColourOption[];
   canWrite: boolean;
   /** Whether uploading is configured on this deployment, and why not. */
   upload: { ok: boolean; reason: string };
@@ -141,6 +156,19 @@ export default function ProductImageManager({
     );
   };
 
+  /**
+   * Pins a photograph to a colour, or releases it to the whole product.
+   *
+   * This is what makes the storefront swap the gallery when a shopper picks
+   * Sand — the mechanism was already there and reading
+   * `product_images.variant_id`, with nothing in the admin able to set it.
+   */
+  const assignColour = (id: string, variantId: string | null) =>
+    run('change that photograph’s colour', async () => {
+      await api.patch(`/admin/products/${productId}/images/${id}`, { variantId });
+      toast(variantId ? 'Photograph pinned to that colour.' : 'Photograph shown for all colours.');
+    });
+
   const describe = (id: string, current: string | null) => {
     const value = window.prompt(
       'Describe this photograph for anyone who cannot see it. ' +
@@ -159,8 +187,10 @@ export default function ProductImageManager({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-[15px] font-medium">Photographs</h2>
-          <p className="mt-1 text-[12.5px] text-ink-muted">
+          <p className="mt-1 max-w-[60ch] text-[12.5px] text-ink-muted">
             The first one is what customers see on the product card and in search results.
+            {colours.length > 0 &&
+              ' Pin a photograph to a colour and the gallery switches to it when a shopper picks that colour.'}
           </p>
         </div>
         {images.length > 0 && (
@@ -195,6 +225,28 @@ export default function ProductImageManager({
                   </span>
                 )}
               </div>
+
+              {canWrite && colours.length > 0 && (
+                <div className="border-t border-line px-2 pt-2">
+                  <label className="sr-only" htmlFor={`colour-${image.id}`}>
+                    Colour for this photograph
+                  </label>
+                  <select
+                    id={`colour-${image.id}`}
+                    value={image.variantId ?? ''}
+                    disabled={busy}
+                    onChange={(e) => void assignColour(image.id, e.target.value || null)}
+                    className="w-full rounded-lg border border-line bg-paper px-2 py-1.5 text-[12px] outline-none focus:border-forest"
+                  >
+                    <option value="">Shown for every colour</option>
+                    {colours.map((c) => (
+                      <option key={c.variantId} value={c.variantId}>
+                        {c.value}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {canWrite && (
                 <div className="flex flex-wrap items-center gap-1 p-2">

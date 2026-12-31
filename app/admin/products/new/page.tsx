@@ -4,6 +4,7 @@ import { requirePermissionPage } from '@/core/security/guards';
 import { PERMISSIONS } from '@/core/security/rbac';
 import CatalogProductForm from '@/components/admin/CatalogProductForm';
 import { loadFormOptions } from '@/modules/catalog/admin-form-data';
+import { uploadAvailability } from '@/core/storage/image-store';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,13 +23,14 @@ export default async function NewProductPage() {
       <h1 className="mt-4 font-display text-[clamp(1.8rem,3.6vw,2.4rem)] font-semibold tracking-tight">
         New product
       </h1>
-      <p className="mt-2 text-[13px] text-ink-muted">
-        Save the details first. Photographs are added on the next screen, once the
-        product exists to attach them to.
+      <p className="mt-2 max-w-[62ch] text-[13px] text-ink-muted">
+        Fill in the details, add the colours and sizes it comes in, and choose its
+        photographs. Everything is saved together when you create it.
       </p>
 
       <CatalogProductForm
         mode="create"
+        upload={uploadAvailability()}
         categories={options.categories}
         collections={options.collections}
         initial={{

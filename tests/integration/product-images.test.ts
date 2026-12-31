@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { asc, desc, eq } from 'drizzle-orm';
 import { getDb } from '@/core/db/client';
-import { productImages } from '@/modules/catalog/schema';
+import { productImages, productVariants } from '@/modules/catalog/schema';
 import {
   addProductImage,
   deleteProductImage,
@@ -120,6 +120,79 @@ describe('changing the main photograph', () => {
     await expect(deleteProductImage(b.id, image.id, null)).rejects.toThrow();
     // And it is still there, untouched.
     expect(await gallery(a.id)).toHaveLength(1);
+  });
+});
+
+/** The created product's variant ids, which `createProduct` does not return. */
+const variantsOf = (productId: string) =>
+  db()
+    .select({ id: productVariants.id })
+    .from(productVariants)
+    .where(eq(productVariants.productId, productId))
+    .orderBy(asc(productVariants.position));
+
+describe('pinning a photograph to a colour', () => {
+  it('records the variant so the storefront can follow a colour choice', async () => {
+    const product = await createProductFixture({ variants: 2 });
+    const image = await addProductImage(product.id, { url: 'https://cdn.test/sand.jpg' }, null);
+    const variantId = (await variantsOf(product.id))[0].id;
+
+    await updateProductImage(product.id, image.id, { variantId }, null);
+
+    const [row] = await db()
+      .select({ variantId: productImages.variantId })
+      .from(productImages)
+      .where(eq(productImages.id, image.id));
+    expect(row.variantId).toBe(variantId);
+  });
+
+  it('releases it back to the whole product', async () => {
+    const product = await createProductFixture({ variants: 2 });
+    const image = await addProductImage(
+      product.id,
+      { url: 'https://cdn.test/a.jpg', variantId: (await variantsOf(product.id))[0].id },
+      null
+    );
+
+    await updateProductImage(product.id, image.id, { variantId: null }, null);
+
+    const [row] = await db()
+      .select({ variantId: productImages.variantId })
+      .from(productImages)
+      .where(eq(productImages.id, image.id));
+    expect(row.variantId).toBeNull();
+  });
+
+  it('refuses a variant belonging to a different product', async () => {
+    // Otherwise the gallery would key off a row the product page never
+    // loads, and the image would simply never appear.
+    const product = await createProductFixture();
+    const other = await createProductFixture();
+    const image = await addProductImage(product.id, { url: 'https://cdn.test/a.jpg' }, null);
+
+    await expect(
+      updateProductImage(
+        product.id,
+        image.id,
+        { variantId: (await variantsOf(other.id))[0].id },
+        null
+      )
+    ).rejects.toThrow(/does not belong/i);
+  });
+
+  it('does not disturb which photograph is main', async () => {
+    const product = await createProductFixture({ variants: 2 });
+    const first = await addProductImage(product.id, { url: 'https://cdn.test/a.jpg' }, null);
+    await addProductImage(product.id, { url: 'https://cdn.test/b.jpg' }, null);
+
+    const rows = await variantsOf(product.id);
+    await updateProductImage(product.id, first.id, { variantId: rows[1].id }, null);
+
+    const [row] = await db()
+      .select({ isPrimary: productImages.isPrimary })
+      .from(productImages)
+      .where(eq(productImages.id, first.id));
+    expect(row.isPrimary).toBe(true);
   });
 });
 
