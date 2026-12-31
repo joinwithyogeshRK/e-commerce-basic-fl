@@ -6,6 +6,7 @@ import {
   can,
   requireOwnership,
   requirePermission,
+  highestRole,
 } from '@/core/security/rbac';
 import type { SessionPrincipal } from '@/core/security/session';
 
@@ -81,5 +82,49 @@ describe('authorisation', () => {
         expect(catalogue.has(p), `${role} references unknown permission ${p}`).toBe(true);
       }
     }
+  });
+});
+
+/**
+ * Which role the audit trail records when somebody holds several.
+ *
+ * ── The bug this exists to prevent ─────────────────────────────────────────
+ * `recordAudit` stored `actor.roles[0]` — whichever the role join happened
+ * to return first. Every staff account also holds `customer`, and that is
+ * the one it kept, so the trail showed a *customer* clearing the store's
+ * settings and deleting product images. An audit log exists to say who did
+ * a thing and what they were entitled to do it as; recording the least
+ * privileged of their roles answers that question backwards.
+ */
+describe('highestRole', () => {
+  it('picks the privileged role, not the first one listed', () => {
+    // The real shape: every staff account carries `customer` too.
+    expect(highestRole(['customer', 'super_admin'])).toBe('super_admin');
+    expect(highestRole(['customer', 'admin'])).toBe('admin');
+    expect(highestRole(['customer', 'support'])).toBe('support');
+  });
+
+  it('does not depend on the order they arrive in', () => {
+    expect(highestRole(['super_admin', 'customer'])).toBe('super_admin');
+    expect(highestRole(['customer', 'super_admin'])).toBe('super_admin');
+  });
+
+  it('ranks the roles as the permission model does', () => {
+    expect(highestRole(['support', 'catalog_manager'])).toBe('catalog_manager');
+    expect(highestRole(['catalog_manager', 'admin'])).toBe('admin');
+    expect(highestRole(['admin', 'super_admin'])).toBe('super_admin');
+  });
+
+  it('reports a role it has never heard of rather than dropping it', () => {
+    // A role added to the database before it is added here must still show
+    // up in the trail — an unattributed action is worse than an odd label.
+    expect(highestRole(['warehouse_picker'])).toBe('warehouse_picker');
+    // But a known privileged role still wins.
+    expect(highestRole(['warehouse_picker', 'super_admin'])).toBe('super_admin');
+  });
+
+  it('says nothing when there is nothing to say', () => {
+    expect(highestRole([])).toBeNull();
+    expect(highestRole(undefined)).toBeNull();
   });
 });

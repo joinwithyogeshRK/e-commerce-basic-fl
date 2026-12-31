@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { Fragment, useState, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ChevronDown, Search, ShieldCheck } from 'lucide-react';
 
@@ -11,6 +11,17 @@ import { ChevronDown, Search, ShieldCheck } from 'lucide-react';
  * a trail an administrator can rewrite cannot answer the question it exists
  * for. The `changes` diff is collapsed by default: it is the useful part when
  * you are investigating one row and pure noise across fifty.
+ *
+ * ── Why the diff is its own row ────────────────────────────────────────────
+ * It used to live inside the last cell of the entry's own row. A `<pre>` of
+ * JSON is wide, so that cell became wide, so the table outgrew its
+ * container and the diff hung off the right-hand edge of the screen — half
+ * readable, with the other five columns stretched into a tall band of empty
+ * space beside it. A cell cannot be wider than its column without doing
+ * that to every column.
+ *
+ * An expanded entry now adds a second row spanning the whole table, which
+ * is the one place a wide thing can go in a table without distorting it.
  */
 
 export type AuditLogRow = {
@@ -144,11 +155,13 @@ export default function AuditLogView({
             )}
             {rows.map((r) => {
               const expanded = open === r.id;
+              const hasChanges = Boolean(r.changes && Object.keys(r.changes).length > 0);
               return (
-                <tr key={r.id} className="border-t border-line align-top hover:bg-ink/[0.02]">
+                <Fragment key={r.id}>
+                <tr className="border-t border-line align-top hover:bg-ink/[0.02]">
                   <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{when(r.createdAt)}</td>
                   <td className="px-4 py-3 font-medium">{r.action}</td>
-                  <td className="px-4 py-3">
+                  <td className="whitespace-nowrap px-4 py-3">
                     <span className="capitalize">{r.resourceType.replace(/_/g, ' ')}</span>
                     {r.resourceId && (
                       // The LAST eight characters. Ids are UUIDv7, so they
@@ -162,46 +175,59 @@ export default function AuditLogView({
                       </span>
                     )}
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="whitespace-nowrap px-4 py-3">
                     {r.actorPhone ?? <span className="text-ink-muted">system</span>}
-                    {r.actorRole && (
+                    {/* Only beside a person. A role chip next to "system" read
+                        as though the system held that role. */}
+                    {r.actorPhone && r.actorRole && (
                       <span className="ml-2 rounded-full bg-ink/5 px-2 py-0.5 text-[11px] text-ink-muted">
                         {r.actorRole}
                       </span>
                     )}
                   </td>
-                  <td className="px-4 py-3 font-mono text-[11.5px] text-ink-muted">
+                  <td className="whitespace-nowrap px-4 py-3 font-mono text-[11.5px] text-ink-muted">
                     {r.ip ?? '—'}
-                    {expanded && r.correlationId && (
-                      <div className="mt-1">{r.correlationId}</div>
-                    )}
                   </td>
-                  <td className="px-4 py-3 text-right">
-                    {r.changes && Object.keys(r.changes).length > 0 ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setOpen(expanded ? null : r.id)}
-                          aria-expanded={expanded}
-                          className="inline-flex items-center gap-1 text-[12px] text-ink-muted hover:text-ink"
-                        >
-                          {expanded ? 'Hide' : 'Changes'}
-                          <ChevronDown
-                            size={13}
-                            className={expanded ? 'rotate-180 transition' : 'transition'}
-                          />
-                        </button>
-                        {expanded && (
-                          <pre className="mt-2 max-w-[460px] overflow-x-auto rounded-xl bg-ink/[0.04] p-3 text-left font-mono text-[11.5px] leading-relaxed">
-                            {JSON.stringify(r.changes, null, 2)}
-                          </pre>
-                        )}
-                      </>
+                  <td className="whitespace-nowrap px-4 py-3 text-right">
+                    {hasChanges ? (
+                      <button
+                        type="button"
+                        onClick={() => setOpen(expanded ? null : r.id)}
+                        aria-expanded={expanded}
+                        className="inline-flex items-center gap-1 text-[12px] text-ink-muted hover:text-ink"
+                      >
+                        {expanded ? 'Hide' : 'Changes'}
+                        <ChevronDown
+                          size={13}
+                          className={expanded ? 'rotate-180 transition' : 'transition'}
+                        />
+                      </button>
                     ) : (
                       <span className="text-[12px] text-ink-muted">—</span>
                     )}
                   </td>
                 </tr>
+
+                {expanded && hasChanges && (
+                  <tr className="border-t border-line-soft bg-ink/[0.02]">
+                    <td colSpan={6} className="px-4 pb-4 pt-0">
+                      {r.correlationId && (
+                        <p className="pb-2 font-sans text-[11.5px] text-ink-muted">
+                          Correlation id{' '}
+                          <span className="font-mono text-ink">{r.correlationId}</span>
+                        </p>
+                      )}
+                      {/* `pre-wrap` and `break-all`: a diff can hold a long
+                          description or a URL, and a horizontal scrollbar
+                          inside an already-scrolling table is a thing nobody
+                          finds. */}
+                      <pre className="max-h-[22rem] overflow-y-auto whitespace-pre-wrap break-all rounded-xl bg-ink/[0.04] p-4 text-left font-mono text-[11.5px] leading-relaxed text-ink">
+                        {JSON.stringify(r.changes, null, 2)}
+                      </pre>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               );
             })}
           </tbody>

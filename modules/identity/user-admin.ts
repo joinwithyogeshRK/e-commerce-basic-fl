@@ -6,7 +6,11 @@ import { log } from '@/core/observability/context';
 import { recordAudit } from '@/modules/platform/audit-service';
 import { ROLES } from '@/core/security/rbac';
 import { orders } from '@/modules/orders/schema';
+import { inventoryReservations } from '@/modules/inventory/schema';
+import { reviews } from '@/modules/platform/schema';
+import { releaseReservations } from '@/modules/inventory/reservation-service';
 import {
+  addresses,
   phoneIdentities,
   roles,
   sessions,
@@ -344,4 +348,222 @@ export async function setUserStatus(params: {
 
     return { userId: params.userId, status: params.status, sessionsRevoked };
   });
+}
+
+/* ------------------------------------------------------------------ *
+ *  Deletion
+ * ------------------------------------------------------------------ */
+
+/**
+ * What deleting an account would destroy.
+ *
+ * Read first, shown to the operator, and read again inside the deleting
+ * transaction — a count on a confirmation dialog is a number from a moment
+ * ago, and this is not an operation to perform against a stale picture.
+ */
+export type DeletionImpact = {
+  userId: string;
+  label: string;
+  roles: string[];
+  orders: number;
+  paidOrders: number;
+  /** Money this account actually paid, by currency. Decimal strings. */
+  paidTotals: { currency: string; total: string }[];
+  addresses: number;
+  reviews: number;
+  /** Held stock that must be returned to the pool, not stranded. */
+  heldReservations: number;
+};
+
+export async function describeDeletion(
+  userId: string,
+  exec: Executor = getDb()
+): Promise<DeletionImpact> {
+  const d = exec as ReturnType<typeof getDb>;
+
+  const [user] = await d.select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!user) throw AppError.notFound('User');
+
+  const [phone] = await d
+    .select({ phoneE164: phoneIdentities.phoneE164 })
+    .from(phoneIdentities)
+    .where(and(eq(phoneIdentities.userId, userId), eq(phoneIdentities.isPrimary, true)))
+    .limit(1);
+
+  /*
+   * Sequential, and not by accident.
+   *
+   * `Promise.all` here is the obvious shape and is wrong: this runs inside
+   * the deleting transaction, a transaction is one connection, and
+   * node-postgres warns that issuing a second query while the first is in
+   * flight is deprecated and removed in pg@9. The queries serialise anyway,
+   * so the only thing the parallel version bought was the warning.
+   */
+  const [counts] = await d
+    .select({
+      orders: sql<number>`count(*)::int`,
+      paidOrders: sql<number>`COALESCE(SUM(CASE WHEN ${orders.paymentStatus} IN ('paid','partially_refunded') THEN 1 ELSE 0 END), 0)::int`,
+    })
+    .from(orders)
+    .where(eq(orders.userId, userId));
+
+  const paid = await d
+    .select({
+      currency: orders.currency,
+      total: sql<string>`COALESCE(SUM(${orders.grandTotal}), 0)::numeric(12,2)`,
+    })
+    .from(orders)
+    .where(
+      and(eq(orders.userId, userId), inArray(orders.paymentStatus, ['paid', 'partially_refunded']))
+    )
+    .groupBy(orders.currency);
+
+  const roleKeys = await currentRoleKeys(d, userId);
+
+  const [held] = await d
+    .select({ n: sql<number>`count(*)::int` })
+    .from(inventoryReservations)
+    .where(and(eq(inventoryReservations.userId, userId), eq(inventoryReservations.status, 'held')));
+
+  const [addressCount] = await d
+    .select({ n: sql<number>`count(*)::int` })
+    .from(addresses)
+    .where(eq(addresses.userId, userId));
+
+  const [reviewCount] = await d
+    .select({ n: sql<number>`count(*)::int` })
+    .from(reviews)
+    .where(eq(reviews.userId, userId));
+
+  return {
+    userId,
+    label: user.email ?? phone?.phoneE164 ?? userId,
+    roles: roleKeys,
+    orders: Number(counts?.orders ?? 0),
+    paidOrders: Number(counts?.paidOrders ?? 0),
+    paidTotals: paid.map((p) => ({ currency: p.currency, total: String(p.total) })),
+    addresses: Number(addressCount?.n ?? 0),
+    reviews: Number(reviewCount?.n ?? 0),
+    heldReservations: Number(held?.n ?? 0),
+  };
+}
+
+/**
+ * Deletes an account and everything that belongs to it.
+ *
+ * ── Why this exists at all ─────────────────────────────────────────────────
+ * It did not, deliberately: the admin could suspend but never delete,
+ * because an order is a financial record and a customer row is what gives it
+ * a name. It is built now because the shop's own operator asked for the test
+ * accounts gone, having been shown exactly what that destroys.
+ *
+ * ── What it destroys ───────────────────────────────────────────────────────
+ * The account, its addresses, carts, wishlists, reviews, sessions and phone
+ * identity — those cascade — and, because `orders.user_id` is RESTRICT and
+ * an order cannot outlive its customer here, every order they placed with
+ * its items, payment attempts, shipments and returns. Including paid ones.
+ * `describeDeletion` is what makes that a decision rather than a surprise.
+ *
+ * ── The two things it refuses ──────────────────────────────────────────────
+ * Deleting yourself, and deleting the last super admin. Both end with
+ * nobody able to reach the admin area, and neither is undoable from inside
+ * the product. Suspension has the same guards for the same reason.
+ *
+ * ── The thing that would otherwise go quietly wrong ────────────────────────
+ * `inventory_reservations` carries `order_id` and `user_id` as plain
+ * columns with no foreign key, so nothing in the database releases the
+ * stock a deleted order was holding. Twenty-three units were held by the
+ * accounts this was written for. Deleting the rows without releasing them
+ * would subtract that stock from what the shop can sell, permanently, with
+ * no row left to explain why. So the reservations are released first,
+ * through the service that also writes the movement rows — the stock ledger
+ * keeps its account of where those units went.
+ */
+export async function deleteUser(params: {
+  actorUserId: string;
+  userId: string;
+  reason?: string;
+}): Promise<{ userId: string; impact: DeletionImpact }> {
+  if (params.actorUserId === params.userId) {
+    throw AppError.forbidden('You cannot delete your own account.');
+  }
+
+  return withTransaction(
+    async (tx) => {
+      const [target] = await tx.select().from(users).where(eq(users.id, params.userId)).limit(1);
+      if (!target) throw AppError.notFound('User');
+
+      if ((await currentRoleKeys(tx, params.userId)).includes(ROLES.SUPER_ADMIN)) {
+        if ((await superAdminCount(tx)) <= 1) {
+          throw AppError.conflict('This is the only super admin and cannot be deleted.');
+        }
+      }
+
+      // Re-read inside the transaction: the confirmation the operator saw
+      // was a picture from before they read it.
+      const impact = await describeDeletion(params.userId, tx as unknown as Executor);
+
+      // 1. Return held stock to the pool, by reservation group, so the
+      //    movement ledger records the release.
+      const groups = await tx
+        .selectDistinct({ groupId: inventoryReservations.reservationGroupId })
+        .from(inventoryReservations)
+        .where(
+          and(
+            eq(inventoryReservations.userId, params.userId),
+            eq(inventoryReservations.status, 'held')
+          )
+        );
+      for (const g of groups) {
+        await releaseReservations(g.groupId, 'reservation_release', tx);
+      }
+      // Reservations hold no foreign key to the user, so nothing else will
+      // remove them.
+      await tx
+        .delete(inventoryReservations)
+        .where(eq(inventoryReservations.userId, params.userId));
+
+      // 2. The orders, innermost first — every one of these is RESTRICT.
+      const owned = sql`(select id from orders where user_id = ${params.userId})`;
+      await tx.execute(sql`delete from return_items where return_id in (select id from returns where order_id in ${owned})`);
+      await tx.execute(sql`delete from returns where order_id in ${owned}`);
+      await tx.execute(sql`delete from shipment_items where shipment_id in (select id from shipments where order_id in ${owned})`);
+      await tx.execute(sql`delete from shipments where order_id in ${owned}`);
+      await tx.execute(sql`delete from payment_attempts where order_id in ${owned}`);
+      await tx.execute(sql`delete from order_items where order_id in ${owned}`);
+      await tx.execute(sql`delete from orders where user_id = ${params.userId}`);
+
+      // 3. The account. Everything else hanging off it cascades.
+      await tx.delete(users).where(eq(users.id, params.userId));
+
+      /*
+       * The trail outlives the rows.
+       *
+       * `audit_logs.actor_user_id` is SET NULL, so this entry survives the
+       * deletion of its subject — and it carries the counts and the money,
+       * which is the only record left that those orders existed at all.
+       */
+      await recordAudit(
+        {
+          action: 'user.deleted',
+          resourceType: 'user',
+          resourceId: params.userId,
+          changes: { reason: params.reason ?? null, destroyed: impact },
+          actorUserId: params.actorUserId,
+        },
+        tx
+      );
+
+      log().warn('admin.user_deleted', {
+        userId: params.userId,
+        label: impact.label,
+        orders: impact.orders,
+        paidOrders: impact.paidOrders,
+        actorUserId: params.actorUserId,
+      });
+
+      return { userId: params.userId, impact };
+    },
+    { name: 'identity.deleteUser' }
+  );
 }

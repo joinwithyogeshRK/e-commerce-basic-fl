@@ -40,6 +40,14 @@ export const PERMISSIONS = {
   // Platform administration
   USER_READ_ANY: 'admin:user.read_any',
   USER_WRITE_ANY: 'admin:user.write_any',
+  /**
+   * Deleting an account outright, with the orders that belong to it.
+   *
+   * Separate from USER_WRITE_ANY and granted to super_admin alone: changing
+   * somebody's role or suspending them is reversible from this screen, and
+   * this is not.
+   */
+  USER_DELETE: 'admin:user.delete',
   PROMOTION_WRITE: 'admin:promotion.write',
   REPORT_READ: 'admin:report.read',
   AUDIT_READ: 'admin:audit.read',
@@ -62,6 +70,42 @@ export const ROLES = {
 } as const;
 
 export type RoleKey = (typeof ROLES)[keyof typeof ROLES];
+
+/**
+ * Least to most privileged.
+ *
+ * Exists so that code which must pick ONE role out of a person's several
+ * picks the same one every time, and picks the one that explains what they
+ * were able to do. The audit trail is the caller that matters: it recorded
+ * `roles[0]` and so logged a super_admin who is also a customer — which
+ * every staff account is — as a "customer" changing store settings.
+ */
+export const ROLE_PRIVILEGE: readonly RoleKey[] = [
+  ROLES.CUSTOMER,
+  ROLES.SUPPORT,
+  ROLES.CATALOG_MANAGER,
+  ROLES.ADMIN,
+  ROLES.SUPER_ADMIN,
+];
+
+/** The most privileged of the roles held, or null when none are held. */
+export function highestRole(roles: readonly string[] | undefined): string | null {
+  if (!roles || roles.length === 0) return null;
+  let best: string | null = null;
+  let bestRank = -1;
+  for (const role of roles) {
+    // An unknown role ranks above nothing but below everything named, so a
+    // new role added to the database is still reported rather than dropped.
+    const rank = ROLE_PRIVILEGE.indexOf(role as RoleKey);
+    if (rank > bestRank) {
+      bestRank = rank;
+      best = role;
+    } else if (bestRank === -1) {
+      best = role;
+    }
+  }
+  return best;
+}
 
 /** Default grants, applied by the seed script. */
 export const ROLE_PERMISSIONS: Record<RoleKey, Permission[]> = {

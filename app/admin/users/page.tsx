@@ -42,6 +42,7 @@ export default async function AdminUsersPage({
         pagination={{ page: result.page, pages: result.pages, total: result.total }}
         filters={{ q: str('q') ?? '', status: str('status') ?? '', role: str('role') ?? '' }}
         canWrite={can(principal, PERMISSIONS.USER_WRITE_ANY)}
+      canDelete={can(principal, PERMISSIONS.USER_DELETE)}
         // So the panel can refuse to let someone edit themselves in the UI,
         // the same rule the service enforces.
         currentUserId={principal.userId}

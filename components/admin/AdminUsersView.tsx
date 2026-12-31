@@ -1,8 +1,9 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import type { DeletionImpact } from '@/modules/identity/user-admin';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Search, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, Search, ShieldAlert, Trash2, X } from 'lucide-react';
 import { ApiError, api } from '@/lib/api';
 import { useToast } from '@/lib/toast';
 
@@ -41,6 +42,7 @@ export default function AdminUsersView({
   pagination,
   filters,
   canWrite,
+  canDelete,
   currentUserId,
 }: {
   users: AdminUserRow[];
@@ -48,6 +50,8 @@ export default function AdminUsersView({
   pagination: { page: number; pages: number; total: number };
   filters: { q: string; status: string; role: string };
   canWrite: boolean;
+  /** Deleting is a separate grant from writing — it cannot be undone. */
+  canDelete: boolean;
   currentUserId: string;
 }) {
   const router = useRouter();
@@ -57,6 +61,9 @@ export default function AdminUsersView({
   const [search, setSearch] = useState(filters.q);
   const [editing, setEditing] = useState<AdminUserRow | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The deletion confirmation: what it would destroy, and the typed phrase. */
+  const [impact, setImpact] = useState<DeletionImpact | null>(null);
+  const [confirmText, setConfirmText] = useState('');
 
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params.toString());
@@ -100,6 +107,42 @@ export default function AdminUsersView({
       router.refresh();
     } catch (e) {
       toast(e instanceof ApiError ? e.message : 'Could not change that account.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Asks the server what the deletion would destroy, and shows it.
+   *
+   * The figures come from the database at the moment of asking rather than
+   * from the row in the table: an order count rendered twenty minutes ago is
+   * not a thing to destroy records on.
+   */
+  async function askToDelete(user: AdminUserRow) {
+    setBusy(true);
+    setConfirmText('');
+    try {
+      const result = await api.get<{ impact: DeletionImpact }>(`/admin/users/${user.id}`);
+      setImpact(result.impact);
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : 'Could not read that account.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!impact) return;
+    setBusy(true);
+    try {
+      await api.del(`/admin/users/${impact.userId}`);
+      toast(`Deleted ${impact.label}.`, 'ok');
+      setImpact(null);
+      setEditing(null);
+      router.refresh();
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : 'Could not delete that account.', 'error');
     } finally {
       setBusy(false);
     }
@@ -361,6 +404,115 @@ export default function AdminUsersView({
                 className="btn-secondary btn-sm"
               >
                 Reinstate
+              </button>
+            </div>
+
+            {canDelete && (
+              <>
+                <h3 className="mt-8 text-[13px] font-medium uppercase tracking-wide2 text-sale">
+                  Delete for good
+                </h3>
+                <p className="mt-2 text-[12.5px] text-ink-muted">
+                  Removes the account and every order it placed — paid ones included. There
+                  is no undo and no export. Suspending is the reversible option above.
+                </p>
+                <button
+                  type="button"
+                  disabled={busy || editing.id === currentUserId}
+                  onClick={() => void askToDelete(editing)}
+                  className="btn-secondary btn-sm mt-3 border-sale/40 text-sale hover:border-sale"
+                >
+                  <Trash2 size={13} /> Delete this account…
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/*
+        The confirmation.
+        It shows what the database says will be destroyed, and asks for the
+        account's own name to be typed. A dialog whose only control is an OK
+        button is one people clear without reading; typing the label is the
+        cheapest way to make the hand pause where the eye already should.
+      */}
+      {impact && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-sale/40 bg-paper p-6">
+            <h2 className="flex items-center gap-2 text-[17px] font-medium text-sale">
+              <AlertTriangle size={18} /> Delete {impact.label}?
+            </h2>
+
+            <p className="mt-3 text-[13px] text-ink">This permanently destroys:</p>
+            <ul className="mt-3 space-y-1.5 rounded-xl border border-line bg-surface p-4 text-[13px]">
+              <li>
+                <strong className="tabular-nums">{impact.orders}</strong> order
+                {impact.orders === 1 ? '' : 's'}
+                {impact.paidOrders > 0 && (
+                  <span className="text-sale">
+                    {' '}
+                    — {impact.paidOrders} of them paid for
+                    {impact.paidTotals.length > 0 && (
+                      <>
+                        {' '}
+                        ({impact.paidTotals
+                          .map((t) => `${t.currency} ${t.total}`)
+                          .join(', ')})
+                      </>
+                    )}
+                  </span>
+                )}
+              </li>
+              <li>
+                <strong className="tabular-nums">{impact.addresses}</strong> saved address
+                {impact.addresses === 1 ? '' : 'es'}
+              </li>
+              <li>
+                <strong className="tabular-nums">{impact.reviews}</strong> review
+                {impact.reviews === 1 ? '' : 's'}
+              </li>
+              {impact.roles.length > 0 && (
+                <li>
+                  the roles <strong>{impact.roles.join(', ')}</strong>
+                </li>
+              )}
+              {impact.heldReservations > 0 && (
+                <li className="text-ink-muted">
+                  {impact.heldReservations} stock reservation
+                  {impact.heldReservations === 1 ? '' : 's'} will be released back for sale
+                </li>
+              )}
+            </ul>
+
+            <label className="mt-5 block">
+              <span className="text-[12.5px] text-ink-muted">
+                Type <strong className="text-ink">{impact.label}</strong> to confirm
+              </span>
+              <input
+                value={confirmText}
+                onChange={(e) => setConfirmText(e.target.value)}
+                autoFocus
+                className="mt-2 w-full rounded-xl border border-line bg-paper px-3.5 py-2.5 text-[13.5px] outline-none focus:border-sale"
+              />
+            </label>
+
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setImpact(null)}
+                disabled={busy}
+                className="btn-secondary btn-sm"
+              >
+                Keep it
+              </button>
+              <button
+                type="button"
+                disabled={busy || confirmText.trim() !== impact.label}
+                onClick={() => void confirmDelete()}
+                className="btn-red btn-sm"
+              >
+                {busy ? 'Deleting…' : 'Delete for good'}
               </button>
             </div>
           </div>

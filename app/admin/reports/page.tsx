@@ -1,10 +1,12 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { requirePermissionPage } from '@/core/security/guards';
 import { PERMISSIONS } from '@/core/security/rbac';
 import { catalogueHealth, salesReport } from '@/modules/platform/admin-readers';
 import { AdminHeading, AdminTable } from '@/components/admin/AdminTable';
 import { money } from '@/lib/format';
 import { toNumericString } from '@/core/money';
+import { ORDER_STAGE, words } from '@/lib/admin-words';
 
 export const metadata: Metadata = { title: 'Reports' };
 export const dynamic = 'force-dynamic';
@@ -100,14 +102,46 @@ export default async function AdminReportsPage({
       />
 
       <h2 className="mt-10 text-[15px] font-medium">Orders by status</h2>
+      <p className="mt-1 text-[12.5px] text-ink-muted">
+        Open a row to work through the orders it counts.
+      </p>
+      {/*
+        Each row is a link to the orders it counts.
+        A number on a report is the start of a job — "nineteen not paid for"
+        is only useful if the next click is those nineteen. It was a dead
+        figure, and the operator had to go to Orders and rebuild the filter
+        by hand to act on it.
+      */}
       <AdminTable<{ status: string; n: number }>
         rows={report.byStatus}
         rowKey={(r) => r.status}
         empty="No orders in this window."
         minWidth={360}
         columns={[
-          { header: 'Status', cell: (r) => <span className="capitalize">{r.status.replace(/_/g, ' ')}</span> },
-          { header: 'Orders', cell: (r) => r.n, align: 'right', numeric: true },
+          {
+            header: 'Status',
+            cell: (r) => (
+              <Link
+                href={`/admin/orders?status=${encodeURIComponent(r.status)}`}
+                className="underline-offset-4 hover:text-red hover:underline"
+              >
+                {words(ORDER_STAGE, r.status)}
+              </Link>
+            ),
+          },
+          {
+            header: 'Orders',
+            cell: (r) => (
+              <Link
+                href={`/admin/orders?status=${encodeURIComponent(r.status)}`}
+                className="underline-offset-4 hover:text-red hover:underline"
+              >
+                {r.n}
+              </Link>
+            ),
+            align: 'right',
+            numeric: true,
+          },
         ]}
       />
     </>

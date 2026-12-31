@@ -2,6 +2,7 @@ import type { Executor } from '@/core/db/client';
 import { getDb } from '@/core/db/client';
 import { auditLogs } from './schema';
 import { getContext, log } from '@/core/observability/context';
+import { highestRole } from '@/core/security/rbac';
 import type { SessionPrincipal } from '@/core/security/session';
 
 /**
@@ -41,7 +42,17 @@ export type AuditEntry = {
 export async function recordAudit(entry: AuditEntry, exec?: Executor): Promise<void> {
   const row = {
     actorUserId: entry.actor?.userId ?? entry.actorUserId ?? null,
-    actorRole: entry.actor?.roles?.[0] ?? null,
+    /*
+     * The most privileged role held, not whichever came first.
+     *
+     * `roles[0]` recorded "customer" for every staff member, because every
+     * staff account also holds `customer` and that is the row the join
+     * happened to return first. The trail then read as though a shopper had
+     * changed the store's settings — the opposite of what an audit log is
+     * for. Existing rows keep what they recorded: this table is append-only
+     * and correcting history in it would be the worse fault.
+     */
+    actorRole: highestRole(entry.actor?.roles) ?? null,
     action: entry.action,
     resourceType: entry.resourceType,
     resourceId: entry.resourceId ?? null,
