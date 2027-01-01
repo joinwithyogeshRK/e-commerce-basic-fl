@@ -59,6 +59,19 @@ export async function GET(
       'content-type': object.contentType,
       'content-length': String(object.body.byteLength),
       'cache-control': 'public, max-age=31536000, immutable',
+      /*
+       * Belt and braces on the one route that returns bytes somebody
+       * uploaded. The upload path reads the real type from the file's magic
+       * number, so a stored object should already be what it claims — but
+       * this route also serves objects put in the bucket by other means,
+       * and `nosniff` costs nothing.
+       *
+       * `Content-Security-Policy: sandbox` is the stronger half: even if a
+       * document did get served from here, it would run with no script, no
+       * same-origin access and no forms.
+       */
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': 'sandbox; default-src \'none\'',
       ...(object.etag ? { etag: object.etag } : {}),
     },
   });

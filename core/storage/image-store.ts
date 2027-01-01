@@ -121,6 +121,64 @@ export function uploadAvailability(): { ok: boolean; reason: string } {
 }
 
 /* ------------------------------------------------------------------ *
+ *  What the bytes actually are
+ * ------------------------------------------------------------------ */
+
+/**
+ * The image format these bytes really are, or null if they are not one.
+ *
+ * ── Why the declared type is not enough ────────────────────────────────────
+ * It is whatever the uploader typed into a header. A PHP script sent as
+ * `Content-Type: image/jpeg` was accepted and stored — found by doing
+ * exactly that. It could not execute (the extension comes from the
+ * allow-list, not the filename) but it was served back under a content type
+ * it did not have, and a browser that sniffs rather than believes the header
+ * will happily render HTML delivered that way. That is stored cross-site
+ * scripting on our own origin, and the only thing standing between the two
+ * was a header the attacker wrote.
+ *
+ * So the type is read from the first bytes of the file and the declared one
+ * is ignored entirely. A file that is not an image has no magic number to
+ * forge.
+ */
+export function sniffImageType(bytes: Uint8Array): string | null {
+  const at = (i: number) => bytes[i];
+  const ascii = (start: number, end: number) =>
+    String.fromCharCode(...bytes.slice(start, end));
+
+  // JPEG: SOI marker.
+  if (bytes.length > 3 && at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff) {
+    return 'image/jpeg';
+  }
+
+  // PNG: the eight-byte signature.
+  if (
+    bytes.length > 8 &&
+    at(0) === 0x89 &&
+    ascii(1, 4) === 'PNG' &&
+    at(4) === 0x0d &&
+    at(5) === 0x0a &&
+    at(6) === 0x1a &&
+    at(7) === 0x0a
+  ) {
+    return 'image/png';
+  }
+
+  // WebP: a RIFF container whose form type is WEBP.
+  if (bytes.length > 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') {
+    return 'image/webp';
+  }
+
+  // AVIF: an ISO base-media box whose brand is avif or avis.
+  if (bytes.length > 12 && ascii(4, 8) === 'ftyp') {
+    const brand = ascii(8, 12);
+    if (brand === 'avif' || brand === 'avis') return 'image/avif';
+  }
+
+  return null;
+}
+
+/* ------------------------------------------------------------------ *
  *  Dimensions
  * ------------------------------------------------------------------ */
 
@@ -254,24 +312,39 @@ export async function removeImage(url: string | null, storageKey: string | null)
 
 export async function putImage(
   bytes: Uint8Array,
-  contentType: string,
+  declaredType: string,
   productId: string
 ): Promise<StoredImage> {
-  const extension = ACCEPTED[contentType];
-  if (!extension) {
-    throw AppError.validation(
-      `That file is a ${contentType || 'unknown type'}. Product photographs must be a JPEG, PNG, WebP or AVIF.`
-    );
-  }
   if (bytes.byteLength === 0) {
     throw AppError.validation('That file is empty.');
   }
+  /*
+   * Size before type. A forty-megabyte file is refused for being
+   * forty megabytes, which is the useful thing to tell somebody, rather
+   * than for failing a format check it was never going to reach.
+   */
   if (bytes.byteLength > MAX_UPLOAD_BYTES) {
     throw AppError.validation(
       `That photograph is ${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB. The limit is ${MAX_UPLOAD_BYTES / 1024 / 1024} MB — please use a smaller one.`
     );
   }
 
+  /*
+   * The bytes decide, not the header.
+   *
+   * `declaredType` is only used to tell the operator what they appear to
+   * have picked when it is refused. Everything that follows — the stored
+   * content type, the extension, what the media route serves it as — comes
+   * from `sniffImageType`.
+   */
+  const contentType = sniffImageType(bytes);
+  const extension = contentType ? ACCEPTED[contentType] : undefined;
+  if (!contentType || !extension) {
+    throw AppError.validation(
+      `That file is not an image — it was sent as ${declaredType || 'an unknown type'}, ` +
+        'but its contents are not a JPEG, PNG, WebP or AVIF.'
+    );
+  }
   // The key is ours, not the uploader's. A name chosen by whoever uploaded
   // the file is a path, and a path is something to be traversed.
   const storageKey = `products/${productId}/${randomUUID()}.${extension}`;

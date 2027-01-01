@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MAX_UPLOAD_BYTES,
   removeImage,
+  sniffImageType,
   acceptedMimeTypes,
   putImage,
   readDimensions,
@@ -52,10 +53,45 @@ describe('what a photograph may be', () => {
     ]);
   });
 
-  it('refuses a file that is not an image, whatever it is called', async () => {
-    await expect(putImage(png(4, 4), 'text/html', 'p1')).rejects.toThrow(/JPEG, PNG, WebP or AVIF/);
-    await expect(putImage(png(4, 4), 'application/pdf', 'p1')).rejects.toThrow(/must be a/);
-    await expect(putImage(png(4, 4), '', 'p1')).rejects.toThrow(/unknown type/);
+  it('refuses a file that is not an image, whatever it CLAIMS to be', async () => {
+    /*
+     * The finding this was written for.
+     *
+     * A PHP script sent as `Content-Type: image/jpeg` was accepted and
+     * stored, because the allow-list was checked against the header rather
+     * than the file. It could not execute — the extension comes from the
+     * allow-list, not the filename — but it was served back under a content
+     * type it did not have, and a browser that sniffs will render whatever
+     * it finds. The declared type is now used only to word the refusal.
+     */
+    const php = new TextEncoder().encode('<?php system($_GET["c"]); ?>');
+    await expect(putImage(php, 'image/jpeg', 'p1')).rejects.toThrow(/not an image/);
+
+    const html = new TextEncoder().encode('<html><script>alert(1)</script></html>');
+    await expect(putImage(html, 'image/png', 'p1')).rejects.toThrow(/not an image/);
+
+    const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    await expect(putImage(svg, 'image/svg+xml', 'p1')).rejects.toThrow(/not an image/);
+  });
+
+  it('accepts a real image even when the header is wrong or missing', async () => {
+    // The mirror of the above: the bytes decide in both directions, so a
+    // genuine photograph with a mislabelled header is still a photograph.
+    vi.stubEnv('AWS_ENDPOINT_URL_S3', '');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
+    vi.stubEnv('NODE_ENV', 'development');
+
+    const productId = 'test-sniff-accepts';
+    try {
+      const stored = await putImage(png(4, 4), 'application/octet-stream', productId);
+      expect(stored.storageKey.endsWith('.png')).toBe(true);
+    } finally {
+      await rm(path.join(process.cwd(), 'public', 'uploads', 'products', productId), {
+        recursive: true,
+        force: true,
+      });
+    }
   });
 
   it('refuses an empty file', async () => {
@@ -169,7 +205,7 @@ describe('the development driver', () => {
     }
   });
 
-  it('derives the extension from the bytes’ type, never from a filename', async () => {
+  it('derives the extension from the BYTES, not the filename or the header', async () => {
     vi.stubEnv('AWS_ENDPOINT_URL_S3', '');
     vi.stubEnv('AWS_ACCESS_KEY_ID', '');
     vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
@@ -177,11 +213,15 @@ describe('the development driver', () => {
 
     const productId = 'test-product-extension';
     try {
-      // A JPEG content type must produce a .jpg key even though the bytes
-      // below are a PNG header — the allow-list decides, and a file named
-      // `shoe.jpg.html` can never decide how it is served.
+      /*
+       * PNG bytes sent as `image/jpeg` produce a .png key.
+       *
+       * This test used to assert the opposite — that the declared type won
+       * — which is exactly the weakness that let a PHP script through as a
+       * JPEG. Nothing the uploader writes decides anything now.
+       */
       const stored = await putImage(png(4, 4), 'image/jpeg', productId);
-      expect(stored.storageKey.endsWith('.jpg')).toBe(true);
+      expect(stored.storageKey.endsWith('.png')).toBe(true);
     } finally {
       await rm(path.join(process.cwd(), 'public', 'uploads', 'products', productId), {
         recursive: true,
@@ -243,5 +283,56 @@ describe('removing a stored file', () => {
     await expect(
       removeImage('/uploads/products/missing/nope.jpg', 'products/missing/nope.jpg')
     ).resolves.toBeUndefined();
+  });
+});
+
+/**
+ * Reading the format out of the first bytes.
+ *
+ * The allow-list used to be checked against the `Content-Type` header, which
+ * is a string the uploader chooses. A file that is not an image has no magic
+ * number to forge.
+ */
+describe('sniffImageType', () => {
+  it('recognises the formats the shop accepts', () => {
+    expect(sniffImageType(png(2, 2))).toBe('image/png');
+    expect(sniffImageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0]))).toBe('image/jpeg');
+
+    const webp = new Uint8Array(16);
+    webp.set(new TextEncoder().encode('RIFF'), 0);
+    webp.set(new TextEncoder().encode('WEBP'), 8);
+    expect(sniffImageType(webp)).toBe('image/webp');
+
+    const avif = new Uint8Array(16);
+    avif.set(new TextEncoder().encode('ftyp'), 4);
+    avif.set(new TextEncoder().encode('avif'), 8);
+    expect(sniffImageType(avif)).toBe('image/avif');
+  });
+
+  it('refuses everything else', () => {
+    const not = [
+      '<?php system($_GET["c"]); ?>',
+      '<html><script>alert(1)</script></html>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>',
+      '%PDF-1.4',
+      'GIF89a',
+    ];
+    for (const text of not) {
+      expect(sniffImageType(new TextEncoder().encode(text)), text.slice(0, 20)).toBeNull();
+    }
+  });
+
+  it('does not read past the end of a short file', () => {
+    // A two-byte upload must produce null, not a crash.
+    for (let n = 0; n < 12; n += 1) {
+      expect(() => sniffImageType(new Uint8Array(n))).not.toThrow();
+    }
+  });
+
+  it('is not fooled by a magic number in the middle of the file', () => {
+    // The signature has to be at the start. A JPEG marker buried in a text
+    // file is not a JPEG.
+    const sneaky = new Uint8Array([0x3c, 0x68, 0x74, 0x6d, 0x6c, 0xff, 0xd8, 0xff]);
+    expect(sniffImageType(sneaky)).toBeNull();
   });
 });
